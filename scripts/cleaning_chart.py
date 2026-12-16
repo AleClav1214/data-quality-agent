@@ -3,7 +3,7 @@ script given realistic ranges, and the AI agent on recall, precision and false a
 
     python scripts/cleaning_chart.py                          # reads outputs/final/
     python scripts/cleaning_chart.py --runs-dir outputs/dev
-    python scripts/cleaning_chart.py --no-agent --out docs/cleaning_comparison_baseline.png
+    python scripts/cleaning_chart.py --runs-dir outputs/final --out docs/cleaning_comparison.png
 
 Until an agent run exists, its bars show as "pending" (nothing is drawn for
 results we don't have). If the script's run.json is missing, the script is

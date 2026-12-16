@@ -238,7 +238,8 @@ def check_missing(state: AuditState, columns: list[str] | None = None,
 
 def check_duplicates(state: AuditState, subset: list[str] | None = None) -> dict:
     """Find rows that are exact copies of each other (all rows in each
-    group are returned, including the first)."""
+    group are returned, including the first). With `subset`, only those
+    columns have to match, and the finding says so."""
     df = state.df
     for col in subset or []:
         _require_column(df, col)
@@ -248,9 +249,11 @@ def check_duplicates(state: AuditState, subset: list[str] | None = None) -> dict
         dupes = df[mask]
         n_groups = dupes.groupby(list(subset or df.columns), dropna=False).ngroups
         examples = [dupes.iloc[i].to_dict() for i in range(min(2, len(dupes)))]
+        description = (f"{int(mask.sum())} rows share the same {', '.join(subset)} as another row "
+                       f"({n_groups} groups); their other columns may differ" if subset else
+                       f"{int(mask.sum())} rows are exact duplicates ({n_groups} groups of identical rows)")
         findings.append(state.add_finding(
-            "check_duplicates", "duplicate_row", None,
-            f"{int(mask.sum())} rows are exact duplicates ({n_groups} groups of identical rows)",
+            "check_duplicates", "duplicate_row", None, description,
             df.index[mask], examples))
     return _result(state, "check_duplicates", None, findings)
 

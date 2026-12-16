@@ -122,3 +122,10 @@ def test_labels_with_different_numbers_or_signs_are_not_misspellings(standard, r
 def test_real_misspellings_are_still_matched(standard, typo):
     values = pd.Series([standard] * 97 + [typo] * 2)
     assert tools.category_variant_map(values)[0] == {typo: standard}
+
+
+def test_rows_that_match_on_some_columns_are_not_called_exact_duplicates():
+    cars = pd.DataFrame({"name": ["pinto", "pinto"], "year": ["75", "75"], "weight": ["2639", "2984"]})
+    assert tools.check_duplicates(AuditState(df=cars))["findings"] == []
+    found = tools.check_duplicates(AuditState(df=cars), subset=["name", "year"])["findings"][0]["description"]
+    assert "exact" not in found and "name, year" in found and "may differ" in found

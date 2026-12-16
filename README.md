@@ -6,7 +6,7 @@ An AI agent that audits a dataset for quality problems such as missing values, d
 
 Instead of running a fixed list of checks, the agent **decides which checks fit each column, runs them through real Python code, investigates anything suspicious, and judges which findings are actual problems**. A rule-based script runs on the same data for comparison, and both are graded against planted errors with known answers.
 
-**Status:** the checks, the script, the review app, and the evaluation are built and tested. The agent has been tested with a fake AI client only. Its real results are still to come, and they are marked as pending everywhere below.
+**Result:** on a package log with 240 planted errors, the agent caught all 240 with **0 false alarms**. The rule-based script raised 197. On car data, the agent did better than the plain script but only tied the same script once it was given realistic ranges. [See the results](#results), including what the agent got wrong.
 
 <img src="docs/app_2_review_issue.png" width="680" alt="One issue in the review app: five cars with impossible fuel efficiency, such as 288 mpg, and a ticked box to approve removing them">
 
@@ -29,9 +29,9 @@ The app opens in your browser. Pick a demo dataset and click **Run audit**.
 
 ## Does cleaning change the answer?
 
-![Raw vs. cleaned regression on Auto MPG](docs/regression_comparison_baseline.png)
+![Raw vs. cleaned regression on Auto MPG](docs/regression_comparison.png)
 
-*Car weight vs. fuel efficiency, with typos planted in the data. On the raw data the slope is 93% off from the truth. The script brings the error down to 4.5%, and the same script given realistic ranges brings it to 2.5%. The agent's panel appears after a real run.*
+*Car weight vs. fuel efficiency, with typos planted in the data. On the raw data the slope is 93% off from the truth. The script brings the error down to 4.5%. The same script given realistic ranges, and the AI agent, both bring it to 2.5%.*
 
 ## Why an agent?
 
@@ -41,7 +41,7 @@ The app opens in your browser. Pick a demo dataset and click **Run audit**.
 | Chatbot | Reads pasted data and guesses | Can't calculate reliably and may invent numbers |
 | **Agent** | Chooses checks, calls code to run them, reasons about the results | Costs API calls and needs guardrails, both handled below |
 
-**Core design rule: the code does the counting, and the AI does the reasoning.** Every number in the report comes from a Python function. The model never computes a count itself, so it cannot make one up.
+**Core design rule: the code does the counting, and the AI does the reasoning.** Every count and every list of affected rows comes from a Python function, never from the model. The model writes the explanations around them, and it can still misquote a number there ([it happened in testing](#what-the-agent-got-wrong)), so the app always shows the counts and rows from the code.
 
 ## How it works
 
@@ -75,7 +75,7 @@ The app opens in your browser. Pick a demo dataset and click **Run audit**.
    - **Read-only:** no tool can change the data. The table is fingerprinted with SHA-256 before and after each run to prove nothing changed.
    - **Human in the loop:** the agent only *recommends* fixes. A person approves each fix in the review app, can mark single rows as fine, and the approved fixes are always applied to a copy.
    - **Step limit:** the loop stops after 30 steps to cap cost.
-   - **No invented numbers:** `log_issue` takes a finding ID, and the rows are attached by code.
+   - **No invented rows:** `log_issue` takes a finding ID, and the rows and their count are attached by code.
 7. **Evaluation.** Errors with an answer key are planted in clean data. Every run is scored on precision and recall, plus how close the cleaned data's regression slope comes to the true slope.
 
 ## Test data
@@ -107,14 +107,16 @@ The kilogram entries are the hard case. They land between 828 and 1,794 here, lo
 | Auto MPG | No cleaning | — | — | — | — | 93.1% |
 | Auto MPG | Script | 66 / 72 | 92% | 0 | 100% | 4.5% |
 | Auto MPG | Script + ranges | 70 / 72 | 97% | 0 | 100% | 2.5% |
-| Auto MPG | AI agent | *pending* | | | | |
+| Auto MPG | **AI agent** | 70 / 72 | 97% | 0 | 100% | 2.5% |
 | Package log | Script | 227 / 240 | 95% | 197 | 54% | — |
 | Package log | Script + ranges | 240 / 240 | 100% | 192 | 56% | — |
-| Package log | AI agent | *pending* | | | | |
+| Package log | **AI agent** | 240 / 240 | 100% | **0** | 100% | — |
 
-![Script, script with ranges, and AI agent: recall, precision, and false alarms](docs/cleaning_comparison_baseline.png)
+The agent rows are one final run per dataset with `claude-sonnet-5-5` on December 16, 2026. Together they took 9 API calls and cost about $0.11. Full output: [summary](docs/results/final_run_summary.md), [car report](docs/results/agent_report_mpg.md), [package report](docs/results/agent_report_package_log.md).
 
-*Recall and precision are percentages and false alarms is a count, so each has its own axis. `run_all.py` redraws this chart with the agent's bars after a real run.*
+![Script, script with ranges, and AI agent: recall, precision, and false alarms](docs/cleaning_comparison.png)
+
+*Recall and precision are percentages and false alarms is a count, so each has its own axis.*
 
 **The two scripts.** "Script" knows nothing about the data, so it uses a statistical rule to guess which numbers are wrong. "Script + ranges" is the same script given the realistic ranges stated in each dataset's description, such as 0.1 to 150 lbs for a package. The review app does this too.
 
@@ -124,7 +126,35 @@ What the ranges fix:
 
 What they don't fix: blank pickup dates. Both scripts flag all 199 of them, although every one belongs to a package that is still waiting or was returned. (192 count as false alarms. The other 7 rows also have a planted blank in another column, and scoring matches on row and error type.)
 
-**What the agent has to prove.** A 2.5% slope error alone would not show that the agent is better, because the script gets there once someone hands it the ranges. The agent has to work out sensible rules from the description by itself and recognize that the blank pickup dates are normal. This is also a best case for "Script + ranges", because the descriptions and the planted errors were written together.
+### What the agent did differently
+
+**Package log: it recognized normal blanks.** The agent split the 199 blank pickup dates by status and saw that all of them were Waiting or Returned. It then checked that every picked-up package has a date, and left the blanks out. That judgment is the main reason it had no false alarms where both scripts had more than 190.
+
+**Auto MPG: a tie.** The agent took the 1,500 to 6,000 lb range from the description and flagged the same rows as "Script + ranges". Both missed the same two cars, whose weights in kilograms still look possible. One is an 8-cylinder Mercury Grand Marquis listed at 1,794 lbs. Comparing weight with engine size could have caught it, but the agent never made that comparison.
+
+### How consistent is it?
+
+The same audit of the car data, repeated 5 times with the cheaper `claude-haiku-5-5` (about $0.012 in total, [full output](docs/results/repeat_runs_mpg.md)):
+
+| | Across 5 runs |
+| --- | --- |
+| Errors caught | 70 of 72 every time |
+| Slope error | 2.5% every time |
+| False alarms | 0 in four runs, 3 in one |
+| Checks chosen | 7 made in every run, 7 others in only some |
+| Severity labels | Changed between runs for 4 of the 8 kinds of issue |
+
+### What the agent got wrong
+
+- **False alarms in 1 of the 5 repeat runs.** It flagged three cars that share a name and model year with another car but have different specifications, although the description says names can repeat. The check it used also described these rows as "exact duplicates", which was misleading. That wording is now fixed; the results above are from before the fix.
+- **Misquoted numbers.** In a practice run with the smaller model, its summary said 20 package IDs were reused. It was 10 IDs on 20 rows. The flagged rows were right, but the sentence was wrong.
+- **A check with the wrong limits.** In the final package run, one range check flagged 3,013 rows. The agent noticed, discarded the result, and said so in its summary.
+
+### Limits of this test
+
+- Each dataset's description states the realistic ranges and what a blank pickup date means. The agent's advantage is that it can act on plain English without anyone writing rules. It didn't discover those facts by itself, and someone could write the blank-date rule into the script too.
+- The descriptions and the planted errors were written together, so this is a best case for both the agent and "Script + ranges".
+- The final numbers are one run per dataset, and the package log was not part of the repeat test.
 
 ## Quick start
 
@@ -136,6 +166,7 @@ To use the AI agent, get an API key from [console.anthropic.com](https://console
 python scripts/run_all.py --baseline-only   # no API key needed
 python scripts/run_all.py                   # development run: claude-haiku-5-5 -> outputs/dev/
 python scripts/run_all.py --final           # the run to report: default model -> outputs/final/
+python scripts/repeat_runs.py               # 5 agent runs on the car data, to see how much they vary
 ```
 
 `run_all.py` stops with instructions if `ANTHROPIC_API_KEY` is missing, says how many API calls it may make and asks before making them (`--yes` skips the question), and never prints the key. The key can be an environment variable or a line in a git-ignored `.env` file (see `.env.example`). Each agent run records its model, API calls, and token counts in `run.json`. The summary recomputes every reference number (raw, script, projection, floor) from the data and warns if any no longer matches this README.
@@ -224,7 +255,7 @@ dq_agent/
   agent.py      the agent loop and system prompt
   baseline.py   rule-based script for comparison
   fixes.py      apply approved fixes to a copy of the data
-  report.py     report.md, issues.csv, flagged_rows.csv, run.json
+  report.py     report.md, issues.csv, flagged_rows.csv, run.json, transcript.json
   mpg_data.py   Auto MPG with planted errors (real data)
   dataset.py    synthetic package log with planted errors
   evaluate.py   precision / recall scoring
@@ -233,11 +264,13 @@ dq_agent/
   memory.py     reviewer feedback remembered between audits
   config.py     API key, model and privacy settings, shared by the app and run_all
   compare.py    agent vs. script vs. reference points, computed fresh each run
-scripts/        run_all · make_dataset · run_audit · evaluate · regression_demo · cleaning_chart
-tests/          135 tests, including an end-to-end loop test with a fake API client
+scripts/        run_all · repeat_runs · make_dataset · run_audit · evaluate · regression_demo · cleaning_chart
+tests/          137 tests, including an end-to-end loop test with a fake API client
 data/source/    original Auto MPG file
+docs/results/   the agent's reports from the final run, and the repeat runs
 ```
 
 ## Ideas to extend it
 
-- Run the agent several times and report how consistent its choices are
+- Repeat the package log audit as well, and test on data whose description doesn't state the rules
+- Check the numbers in the agent's sentences against the code's counts, and flag any that don't match
