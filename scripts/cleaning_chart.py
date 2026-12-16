@@ -1,5 +1,5 @@
-"""Does the agent clean smarter? Compare the rule-based script with the AI
-agent on recall, precision and false alarms, for both datasets.
+"""Does the agent clean smarter? Compare the rule-based script, the same
+script given realistic ranges, and the AI agent on recall, precision and false alarms, for both datasets.
 
     python scripts/cleaning_chart.py                          # reads outputs/final/
     python scripts/cleaning_chart.py --runs-dir outputs/dev
@@ -29,14 +29,14 @@ sys.path.insert(0, str(ROOT))
 
 from dq_agent import dataset  # noqa: E402
 from dq_agent.baseline import run_baseline  # noqa: E402
-from dq_agent.compare import DATASETS, totals  # noqa: E402
+from dq_agent.compare import DATASETS, ranges_issues, totals  # noqa: E402
 from dq_agent.tools import load_csv  # noqa: E402
 
 # Same surface, ink and grid as the regression chart; series colors are
-# categorical slots 1 and 2 of the reference palette (validated together).
+# categorical slots 1 to 3 of the reference palette (validated together).
 SURFACE, INK, INK_2, MUTED, GRID = "#fcfcfb", "#0b0b0b", "#52514e", "#a8a7a1", "#e6e5e1"
-SERIES = {"script": "#2a78d6", "agent": "#eb6834"}
-LABELS = {"script": "Rule-based script", "agent": "AI agent"}
+SERIES = {"script": "#2a78d6", "agent": "#eb6834", "ranges": "#1baf7a"}
+LABELS = {"script": "Script", "ranges": "Script + ranges", "agent": "AI agent"}
 NAMES = {"mpg": "Auto MPG", "package_log": "Package log"}
 REFERENCE_DATES = {"package_log": dataset.REFERENCE_DATE}
 METRICS = [("recall", "Recall", "share of planted errors caught · higher is better"),
@@ -45,7 +45,7 @@ METRICS = [("recall", "Recall", "share of planted errors caught · higher is bet
 
 
 def collect(runs_dir: Path, data_dir: Path, include_agent: bool = True) -> dict:
-    """{(dataset, 'script'|'agent'): totals dict, or None when pending}, plus the agent model."""
+    """{(dataset, 'script'|'ranges'|'agent'): totals dict, or None when pending}, plus the agent model."""
     out: dict = {"model": None}
     for d in DATASETS:
         truth = pd.read_csv(data_dir / f"{d}_ground_truth.csv")
@@ -55,6 +55,8 @@ def collect(runs_dir: Path, data_dir: Path, include_agent: bool = True) -> dict:
         else:
             issues = run_baseline(load_csv(data_dir / f"{d}_messy.csv"), REFERENCE_DATES.get(d)).issues
         out[(d, "script")] = totals(issues, truth)
+
+        out[(d, "ranges")] = totals(ranges_issues(d, load_csv(data_dir / f"{d}_messy.csv")), truth)
 
         agent = runs_dir / f"{d}_agent" / "run.json"
         if include_agent and agent.exists():
@@ -69,17 +71,17 @@ def collect(runs_dir: Path, data_dir: Path, include_agent: bool = True) -> dict:
 def draw(results: dict, out_path: Path) -> None:
     plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 10, "text.color": INK,
                          "axes.labelcolor": INK_2, "xtick.color": INK_2, "ytick.color": INK_2})
-    fig, axes = plt.subplots(len(DATASETS), len(METRICS), figsize=(13.5, 6.2), facecolor=SURFACE,
+    fig, axes = plt.subplots(len(DATASETS), len(METRICS), figsize=(13.5, 7.4), facecolor=SURFACE,
                              gridspec_kw={"hspace": 0.55, "wspace": 0.12})
     fa_max = max([results[k]["false_alarms"] for k in results if k != "model" and results[k]] + [10]) * 1.18
-    order = ["script", "agent"]  # top to bottom
+    order = ["script", "ranges", "agent"]  # top to bottom
 
     for i, d in enumerate(DATASETS):
         for j, (key, title, subtitle) in enumerate(METRICS):
             ax = axes[i, j]
             ax.set_facecolor(SURFACE)
             is_pct = key != "false_alarms"
-            xmax = 1.42 if is_pct else fa_max  # room for the value label past a full bar
+            xmax = 1.5 if is_pct else fa_max  # room for the value label past a full bar
             for row, who in enumerate(order):
                 y = len(order) - 1 - row
                 r = results[(d, who)]
@@ -107,8 +109,8 @@ def draw(results: dict, out_path: Path) -> None:
                 ax.spines[s].set_visible(False)
             ax.spines["bottom"].set_color(GRID)
             if i == 0:  # column headers, above the first dataset's label
-                ax.text(0, 1.52, title, transform=ax.transAxes, fontsize=11.5, fontweight="bold")
-                ax.text(0, 1.37, subtitle, transform=ax.transAxes, fontsize=8.5, color=INK_2)
+                ax.text(0, 1.40, title, transform=ax.transAxes, fontsize=11.5, fontweight="bold")
+                ax.text(0, 1.28, subtitle, transform=ax.transAxes, fontsize=8.5, color=INK_2)
             if j == 0:
                 planted = results[(d, "script")]["planted"]
                 ax.text(-0.42, 1.1, f"{NAMES[d]}  ·  {planted} planted errors",
@@ -117,12 +119,13 @@ def draw(results: dict, out_path: Path) -> None:
     pending = any(results[(d, "agent")] is None for d in DATASETS)
     note = ("AI agent: pending. Its bars appear after a real run (python scripts/run_all.py --final)."
             if pending else f"AI agent model: {results['model']}. One run per dataset.")
-    fig.text(0.08, -0.02, note + "  Scored against the answer key of planted errors.",
-             fontsize=9, color=INK_2)
+    fig.text(0.02, -0.01, "Script + ranges: the same script, given the realistic ranges stated in each dataset's description "
+             "(for example, 0.1 to 150 lbs).\n" + note + "  Scored against the answer key of planted errors.",
+             fontsize=9, color=INK_2, va="top", linespacing=1.6)
     fig.legend(handles=[Patch(color=SERIES[w], label=LABELS[w]) for w in order], loc="upper right",
-               bbox_to_anchor=(0.905, 1.125), ncol=2, frameon=False, fontsize=9.5)
+               bbox_to_anchor=(0.905, 1.085), ncol=3, frameon=False, fontsize=9.5)
     fig.suptitle("Does the agent clean smarter?  Script vs. AI agent on planted errors",
-                 x=0.08, ha="left", y=1.11, fontsize=13.5, fontweight="bold")
+                 x=0.02, ha="left", y=1.07, fontsize=13.5, fontweight="bold")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=150, bbox_inches="tight", facecolor=SURFACE)
     plt.close(fig)
@@ -141,7 +144,7 @@ def main(argv: list[str] | None = None) -> None:
     out = Path(args.out) if args.out else runs_dir / "cleaning_comparison.png"
     draw(results, out)
     for d in DATASETS:
-        for who in ("script", "agent"):
+        for who in LABELS:
             r = results[(d, who)]
             print(f"{d:12} {LABELS[who]:18} " + ("pending" if r is None else
                   f"recall {r['recall']:.0%}  precision {r['precision']:.0%}  false alarms {r['false_alarms']}"))

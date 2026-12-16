@@ -11,6 +11,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 import dq_agent.agent
+import dq_agent.config
 from dq_agent import dataset, mpg_data
 from dq_agent.baseline import run_baseline
 from dq_agent.report import build_html, issues_csv
@@ -27,6 +28,7 @@ def app(monkeypatch, tmp_path):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")
     monkeypatch.setenv("DQ_AGENT_MEMORY", str(tmp_path / "feedback.json"))
     monkeypatch.delenv("DQ_AGENT_MODEL", raising=False)
+    monkeypatch.setattr(dq_agent.config, "is_private", lambda: True)  # as started by start_app.py
     at = AppTest.from_file(APP, default_timeout=60).run()
     assert not at.exception
     return at
@@ -289,3 +291,46 @@ def test_damaged_feedback_file_is_reported_and_kept(app, tmp_path):
 ])
 def test_ranges_are_read_from_the_description(description, columns, expected):
     assert suggest_limits(description, columns) == expected
+
+
+# ---- the public version ----------------------------------------------------
+
+@pytest.fixture
+def public_app(app, monkeypatch):
+    """As a hosting service runs it, with a key present by mistake."""
+    monkeypatch.undo()
+    monkeypatch.setenv("ANTHROPIC_API_KEY", SECRET)
+    at = AppTest.from_file(APP, default_timeout=60).run()
+    assert not at.exception
+    return at
+
+
+def test_public_is_the_default():
+    """No address is set in config.toml, so only start_app.py makes it private."""
+    assert dq_agent.config.is_private() is False
+
+
+def test_public_visitors_cannot_run_the_agent(public_app, monkeypatch):
+    def must_not_run(*a, **kw):
+        raise AssertionError("the agent ran on the public version")
+
+    monkeypatch.setattr(dq_agent.agent, "run_agent", must_not_run)
+    public_app.radio[0].set_value("AI agent").run()
+    button = next(b for b in public_app.button if b.label == "Run audit")
+    assert button.disabled and "isn't available in the public demo" in _page_text(public_app)
+    assert SECRET not in _page_text(public_app)
+
+
+def test_public_feedback_is_kept_for_one_visit_and_not_written(public_app, monkeypatch, tmp_path):
+    monkeypatch.setenv("DQ_AGENT_MEMORY", str(tmp_path / "feedback.json"))
+    public_app.selectbox[0].select(PACKAGES).run()
+    _click(public_app, "Run audit")
+    _mark_fine(public_app, _issue(public_app, "out_of_range", "weight_lbs"), [0], "seen on the scale")
+    _click(public_app, "Run audit")
+    assert "Remove 19 rows" in _page_text(public_app) and "seen on the scale" in _page_text(public_app)
+    assert not (tmp_path / "feedback.json").exists()
+
+    someone_else = AppTest.from_file(APP, default_timeout=60).run()
+    someone_else.selectbox[0].select(PACKAGES).run()
+    _click(someone_else, "Run audit")
+    assert "seen on the scale" not in _page_text(someone_else)

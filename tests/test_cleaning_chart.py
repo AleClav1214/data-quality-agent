@@ -23,6 +23,9 @@ def test_agent_pending_without_runs_and_script_rerun(tmp_path):
     assert (mpg["caught"], mpg["planted"], mpg["false_alarms"]) == (66, 72, 0)
     assert (pk["caught"], pk["planted"], pk["false_alarms"]) == (227, 240, 197)
 
+    mpg, pk = results[("mpg", "ranges")], results[("package_log", "ranges")]
+    assert (mpg["caught"], mpg["false_alarms"], pk["caught"], pk["false_alarms"]) == (70, 0, 240, 192)
+
 
 def test_agent_run_is_read_and_can_be_hidden(tmp_path):
     state = run_baseline(load_csv(DATA / "mpg_messy.csv"))

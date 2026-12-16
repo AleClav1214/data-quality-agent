@@ -15,6 +15,7 @@ who has seen the errors would inflate the scores.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -38,9 +39,14 @@ def row_keys(df: pd.DataFrame, rows: list[int]) -> list[str]:
     return [_hash([str(v) for v in values]) for values in df.loc[rows, cols].itertuples(index=False, name=None)]
 
 
-def load(path: Path) -> list[dict]:
+def load(path: Path | list) -> list[dict]:
     """All saved feedback. Raises ValueError if the file is damaged, so that a
-    later save can't overwrite feedback that might still be recoverable."""
+    later save can't overwrite feedback that might still be recoverable.
+
+    `path` can also be a list, which keeps the feedback in memory only. The
+    public app uses that, so nothing a visitor writes is stored or shared."""
+    if isinstance(path, list):
+        return copy.deepcopy(path)
     if not path.exists():
         return []
     try:
@@ -52,7 +58,10 @@ def load(path: Path) -> list[dict]:
     raise ValueError(f"The feedback file ({path}) is damaged. Fix it, or delete it to start again.")
 
 
-def _write(path: Path, entries: list[dict]) -> None:
+def _write(path: Path | list, entries: list[dict]) -> None:
+    if isinstance(path, list):
+        path[:] = entries
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")  # write fully, then swap in, so a crash can't leave half a file
     tmp.write_text(json.dumps(entries, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -70,7 +79,7 @@ def find(entries: list[dict], issue: dict) -> dict | None:
     return next((e for e in entries if (e["category"], e["column"]) == (issue["category"], issue["column"])), None)
 
 
-def save(path: Path, df: pd.DataFrame, issue: dict, fine: list[int], note: str) -> None:
+def save(path: Path | list, df: pd.DataFrame, issue: dict, fine: list[int], note: str) -> None:
     """Remember which of this issue's rows are fine, and why. Rows from this
     issue that are no longer marked are forgotten; rows from other files stay."""
     entries = load(path)
@@ -85,7 +94,7 @@ def save(path: Path, df: pd.DataFrame, issue: dict, fine: list[int], note: str) 
     _write(path, entries)
 
 
-def forget(path: Path, entry: dict) -> None:
+def forget(path: Path | list, entry: dict) -> None:
     same = ("kind", "category", "column")
     _write(path, [e for e in load(path) if any(e[k] != entry[k] for k in same)])
 

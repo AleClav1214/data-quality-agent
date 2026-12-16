@@ -1,11 +1,14 @@
 """Review app: upload a CSV, audit it, approve fixes one by one, download the
 cleaned copy.
 
-    streamlit run app.py
+    python start_app.py        on your own computer, with the AI agent
+    streamlit run app.py       the public version, for a hosting service
 
 Works without an API key: the rule-based script needs none, and demo data is
-included. The AI agent is offered once ANTHROPIC_API_KEY is set (environment
-variable or .env file). The page never asks for the key or shows it.
+included. The AI agent is offered only on your own computer, once
+ANTHROPIC_API_KEY is set (environment variable or .env file). The page never
+asks for the key or shows it. The public version has no agent, so visitors
+can't spend the owner's credit, and keeps nothing they upload or write.
 """
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ import streamlit as st
 
 from dq_agent import dataset, memory, mpg_data
 from dq_agent.baseline import run_baseline
-from dq_agent.config import DEV_MODEL, api_key_problem, load_dotenv
+from dq_agent.config import DEV_MODEL, api_key_problem, is_private, load_dotenv
 from dq_agent.fixes import apply_fixes
 from dq_agent.report import SEVERITY_ORDER, build_html, issues_csv
 from dq_agent.review import (MAX_PREVIEW_ROWS, affected_rows, fix_effect, numeric_columns, read_upload,
@@ -29,6 +32,7 @@ from dq_agent.tools import fingerprint
 
 ROOT = Path(__file__).resolve().parent
 MAX_STEPS = 30
+REPO = "https://github.com/AleClav1214/data-quality-agent"
 UPLOAD = "Upload my own CSV"
 DEMOS = {
     "Demo: car specifications (Auto MPG)": ("mpg_messy", mpg_data.DESCRIPTION, None),
@@ -43,7 +47,10 @@ def plain(text) -> str:
     return re.sub(r"([\\`*_\[\]{}$~#<>|:!])", r"\\\1", str(text))
 
 
-def memory_file() -> Path:
+def feedback_store() -> Path | list:
+    """A file on your own computer; on the public version, this visit only."""
+    if not PRIVATE:
+        return st.session_state.setdefault("feedback", [])
     return Path(os.environ.get("DQ_AGENT_MEMORY") or ROOT / "memory" / "feedback.json")
 
 
@@ -83,7 +90,7 @@ def save_feedback(df, issue: dict, table_key: str, note_key: str, unseen: list[i
         return
     fine = [issue["rows"][p] for p in st.session_state[table_key]["selection"]["rows"]] + unseen
     try:
-        memory.save(memory_file(), df, issue, fine, note)
+        memory.save(feedback_store(), df, issue, fine, note)
         st.session_state[note_key] = ""
         st.session_state["feedback_result"] = (issue["issue_id"], "")
     except (OSError, ValueError) as exc:
@@ -118,16 +125,23 @@ def run_ai_agent(df, description: str, reference_date: str, model: str, notes: s
 
 
 st.set_page_config(page_title="Data Quality Agent", layout="centered")
-load_dotenv(ROOT / ".env")
+PRIVATE = is_private()
+if PRIVATE:
+    load_dotenv(ROOT / ".env")
 st.title("Data Quality Agent")
 st.write("Find problems in a dataset, decide which fixes to accept, and download a cleaned copy. "
          "Your original file is never changed.")
+if not PRIVATE:
+    st.caption(f"This is the public demo. [See how it works, or run it yourself with the AI agent]({REPO}).")
 
 # ---- 1. Data ---------------------------------------------------------------
 st.header("1. Choose the data")
 source = st.selectbox("Data", [*DEMOS, UPLOAD])
 if source == UPLOAD:
     upload = st.file_uploader("CSV file", type="csv")
+    if not PRIVATE:
+        st.caption("Your file goes to the server running this demo, is used for this visit only, and isn't saved by "
+                   "the app. Please don't upload personal or confidential data.")
     if upload is None:
         st.info("Choose a CSV file to continue, or pick a demo dataset above.")
         st.stop()
@@ -153,7 +167,7 @@ audit_date = st.date_input("Today's date for the audit",
 limits = edit_limits(df, description, name)
 
 try:
-    remembered = memory.for_file(memory.load(memory_file()), df)
+    remembered = memory.for_file(memory.load(feedback_store()), df)
 except ValueError as exc:
     st.error(str(exc))
     st.stop()
@@ -161,11 +175,12 @@ except ValueError as exc:
 memory_spot = st.container()
 if remembered:
     with memory_spot.expander(f"Feedback remembered for this kind of file ({len(remembered)})"):
-        st.caption("Saved on this computer only. It applies to any file with the same column names.")
+        st.caption(("Saved on this computer only." if PRIVATE else "Kept until you close or reload this page.")
+                   + " It applies to any file with the same column names.")
         for n, entry in enumerate(remembered):
             st.write(f"**{plain(entry['column'] or 'Whole rows')}** ({entry['category'].replace('_', ' ')}): "
                      f"{len(entry['fine_rows'])} marked fine. {plain(memory.notes_text(entry))}")
-            st.button("Forget this", key=f"forget_{n}", on_click=memory.forget, args=(memory_file(), entry))
+            st.button("Forget this", key=f"forget_{n}", on_click=memory.forget, args=(feedback_store(), entry))
 
 # ---- 2. Auditor ------------------------------------------------------------
 st.header("2. Run the audit")
@@ -176,7 +191,11 @@ model = os.environ.get("DQ_AGENT_MODEL") or DEV_MODEL
 ready = True
 if mode == AGENT:
     problem = api_key_problem(os.environ)
-    if problem:
+    if not PRIVATE:
+        st.info("The AI agent isn't available in the public demo, because every run is billed to the owner's API key. "
+                f"To use it, [run the app on your own computer]({REPO}#quick-start) with your own key.")
+        ready = False
+    elif problem:
         st.warning(f"{problem} Add it to a .env file in the project folder (see .env.example) and restart "
                    "the app. The rule-based script works without a key.")
         ready = False
@@ -187,7 +206,7 @@ if mode == AGENT:
         ready = st.checkbox("I accept the cost, and this data may be sent")
 
 data_id = fingerprint(df)
-if st.button("Run audit", type="primary", disabled=not ready):
+if st.button("Run audit", type="primary", disabled=not ready) and ready:
     if mode == AGENT:
         ranges = "; ".join(f"{c}: lowest {'any' if lo is None else lo}, highest {'any' if hi is None else hi}"
                            for c, (lo, hi) in limits.items())
@@ -248,7 +267,8 @@ for issue in sorted(state.issues, key=lambda i: (SEVERITY_ORDER[i["severity"]], 
             earlier.info(f"Your earlier feedback: {plain(memory.notes_text(entry))}"
                     + (f" ({len(before)} of these rows were marked fine.)" if before else ""))
         with st.expander("See the rows and give feedback", key=f"panel_{audit['run']}_{iid}", on_change="rerun"):
-            st.caption("Tick the rows that are fine. The fix will leave them alone."
+            st.caption("Tick the rows that are fine (the box in the header ticks them all). "
+                       "The fix will leave them alone."
                        + (f" Showing the first {MAX_PREVIEW_ROWS:,} of {len(issue['rows']):,}."
                           if len(issue["rows"]) > MAX_PREVIEW_ROWS else ""))
             picked = st.dataframe(affected_rows(df, issue), key=table_key, on_select="rerun",
@@ -258,13 +278,15 @@ for issue in sorted(state.issues, key=lambda i: (SEVERITY_ORDER[i["severity"]], 
                          placeholder="For example: heavy, but a normal weight for a large box")
             st.button("Save feedback", key=f"save_{audit['run']}_{iid}", on_click=save_feedback,
                       args=(df, issue, table_key, note_key, unseen),
-                      help="Remembered on this computer for the next file with the same columns.")
+                      help="Remembered for the next file with the same columns"
+                           + (", on this computer." if PRIVATE else ", until you close or reload this page."))
             result = st.session_state.get("feedback_result")
             if result and result[0] == iid:
                 if result[1]:
                     st.error(result[1])
                 else:
-                    st.success("Saved. It will be used the next time you audit this kind of file.")
+                    st.success("Saved. It will be used the next time you audit this kind of file"
+                               + ("." if PRIVATE else " during this visit."))
         remaining = without_rows(issue, fine)
         to_fix.append(remaining)
         kept[iid], notes[iid] = len(fine), memory.notes_text(entry)

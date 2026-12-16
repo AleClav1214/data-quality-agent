@@ -5,10 +5,13 @@ Every number here is computed when you run it, from files on disk
 README. REPORTED holds what the README currently says, only so we can
 warn when a fresh run no longer matches it.
 
-Reference points for Auto MPG (not agent results):
+Reference points (not agent results; for Auto MPG unless noted):
   projection  the script's issues PLUS a weight business rule (1,500-6,000 lbs),
               i.e. what we'd expect if the agent sets that rule and does
               everything else the script does
+  ranges      the script given the ranges stated in the dataset's description,
+              as the review app does (both datasets). A fairer opponent for
+              the agent than the plain script, which gets no domain knowledge
   floor       every planted error caught (from the answer key); the best
               any auditor could do
 """
@@ -19,10 +22,12 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import tools
+from . import dataset, mpg_data, tools
+from .baseline import run_baseline
 from .evaluate import score
 from .fixes import numeric_pairs
 from .regression import X, Y, cleaned_fit, fit, issues_from_answer_key, slope_error_pct
+from .review import numeric_columns, suggest_limits
 from .tools import AuditState, load_csv
 
 WEIGHT_RULE = (1500, 6000)
@@ -33,6 +38,8 @@ REPORTED = {
     ("package_log", "baseline"): {"caught": 227, "planted": 240, "false_alarms": 197},
     ("mpg", "raw"): {"slope_error_pct": 93.1},
     ("mpg", "projection"): {"slope_error_pct": 2.5},
+    ("mpg", "ranges"): {"caught": 70, "planted": 72, "false_alarms": 0, "slope_error_pct": 2.5},
+    ("package_log", "ranges"): {"caught": 240, "planted": 240, "false_alarms": 192},
     ("mpg", "floor"): {"slope_error_pct": 1.0},
 }
 
@@ -42,6 +49,14 @@ PRICE_PER_MTOK = {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.00, 
                   "claude-opus-5-5": (4.00, 20.00)}
 
 DATASETS = ("mpg", "package_log")
+RANGES_LABEL = "Script + described ranges"
+DESCRIPTIONS = {"mpg": (mpg_data.DESCRIPTION, None), "package_log": (dataset.DESCRIPTION, dataset.REFERENCE_DATE)}
+
+
+def ranges_issues(name: str, messy: pd.DataFrame) -> list[dict]:
+    """The script's issues when it is given the ranges in the description."""
+    description, reference_date = DESCRIPTIONS[name]
+    return run_baseline(messy, reference_date, suggest_limits(description, numeric_columns(messy))).issues
 
 
 def totals(issues: list[dict], truth: pd.DataFrame) -> dict:
@@ -116,6 +131,11 @@ def build_summary(runs: dict[tuple[str, str], dict], data_dir: str | Path = "dat
         f = cleaned_fit(messy, run["issues"], ts)
         rows.append(_row("mpg", label, run, truth, slope_error_pct=f["slope_error_pct"], n=f["n"],
                          kg_caught=kg_caught(run["issues"], kg_rows), kg_planted=len(kg_rows)))
+    ranged = ranges_issues("mpg", messy)
+    f = cleaned_fit(messy, ranged, ts)
+    rows.append({"dataset": "mpg", "auditor": RANGES_LABEL, "kind": "reference", **totals(ranged, truth),
+                 "slope_error_pct": f["slope_error_pct"], "n": f["n"],
+                 "kg_caught": kg_caught(ranged, kg_rows), "kg_planted": len(kg_rows)})
     if ("mpg", "baseline") in runs:
         proj = projection_issues(messy, runs[("mpg", "baseline")]["issues"])
         f = cleaned_fit(messy, proj, ts)
@@ -130,6 +150,8 @@ def build_summary(runs: dict[tuple[str, str], dict], data_dir: str | Path = "dat
     for mode, label in (("baseline", "Baseline script"), ("agent", "AI agent")):
         if ("package_log", mode) in runs:
             rows.append(_row("package_log", label, runs[("package_log", mode)], pk_truth))
+    ranged = ranges_issues("package_log", load_csv(data / "package_log_messy.csv"))
+    rows.append({"dataset": "package_log", "auditor": RANGES_LABEL, "kind": "reference", **totals(ranged, pk_truth)})
 
     return {"true_slope_per_1000lbs": ts * 1000, "rows": rows,
             "checks": expectation_checks(rows), "drift": drift_warnings(rows)}
@@ -161,6 +183,11 @@ def expectation_checks(rows: list[dict]) -> list[str]:
             out.append(f"{ds}: recall {agent['recall']:.0%} vs {base['recall']:.0%} (script), "
                        f"precision {agent['precision']:.0%} vs {base['precision']:.0%}, "
                        f"false alarms {agent['false_alarms']} vs {base['false_alarms']}.")
+        ranged = _find(rows, ds, RANGES_LABEL)
+        if agent and ranged:
+            out.append(f"{ds}, fairer test: against the script given the described ranges, the agent caught "
+                       f"{agent['caught']} vs {ranged['caught']} with {agent['false_alarms']} vs "
+                       f"{ranged['false_alarms']} false alarms.")
     for r in rows:
         if r["auditor"] == "AI agent":
             if r.get("stop_reason") != "agent finished":
@@ -176,6 +203,8 @@ def drift_warnings(rows: list[dict]) -> list[str]:
               ("package_log", "baseline"): _find(rows, "package_log", "Baseline"),
               ("mpg", "raw"): _find(rows, "mpg", "No cleaning"),
               ("mpg", "projection"): _find(rows, "mpg", "Projection"),
+              ("mpg", "ranges"): _find(rows, "mpg", RANGES_LABEL),
+              ("package_log", "ranges"): _find(rows, "package_log", RANGES_LABEL),
               ("mpg", "floor"): _find(rows, "mpg", "Floor")}
     out = []
     for key, expected in REPORTED.items():
@@ -227,5 +256,5 @@ def format_summary(summary: dict, header: str = "") -> str:
         out += ["README drift (fresh numbers differ from what the README reports):"]
         out += [f"  - {d}" for d in summary["drift"]] + [""]
     else:
-        out += ["README check: the script, raw, projection and floor numbers match the README.", ""]
+        out += ["README check: the script, ranges, raw, projection and floor numbers match the README.", ""]
     return "\n".join(out)

@@ -1,8 +1,9 @@
 [server]
-# Only this computer can open the app. Without this, anyone on the same Wi-Fi
-# could use it, and agent runs are billed to your API key.
-address = "localhost"
-maxUploadSize = 50
+# No address here: start_app.py limits the app to this computer, and only then
+# does app.py offer the AI agent. Started any other way, it runs as the public
+# version (no agent, nothing saved).
+maxUploadSize = 20
+showEmailPrompt = false
 
 [browser]
 gatherUsageStats = false

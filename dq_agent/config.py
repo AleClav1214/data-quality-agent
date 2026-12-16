@@ -1,4 +1,4 @@
-"""API key and model settings shared by scripts/run_all.py and app.py.
+"""API key, model and privacy settings shared by scripts/run_all.py and app.py.
 
 The key is only ever read from the environment (or a git-ignored .env
 file). Nothing here prints it or returns it.
@@ -11,6 +11,16 @@ from pathlib import Path
 
 DEV_MODEL = "claude-haiku-5-5"  # cheap model for development and the app
 PLACEHOLDER_KEYS = {"your-key-here", "your-api-key", "sk-ant-..."}
+
+
+def is_private() -> bool:
+    """True only when the app can be reached from this computer alone, which is
+    how start_app.py runs it. Anything else (a hosting service, or plain
+    `streamlit run`) counts as public, so a visitor can never spend the API
+    key or see feedback that someone else saved."""
+    import streamlit as st  # imported here because the scripts don't need it
+
+    return st.get_option("server.address") in ("localhost", "127.0.0.1")
 
 
 def load_dotenv(path: Path) -> None:

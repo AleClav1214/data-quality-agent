@@ -96,8 +96,8 @@ def test_agent_prompt_has_feedback_only_when_given(df):
     assert "feedback" not in goals[0] and "- weight is fine" in goals[1]
 
 
-def test_evaluation_never_uses_feedback_or_limits():
+def test_evaluation_never_uses_feedback():
     """Scores must come from the auditor alone, not from a person's corrections."""
     for name in ("scripts/run_all.py", "scripts/run_audit.py", "scripts/cleaning_chart.py", "dq_agent/compare.py"):
         code = (ROOT / name).read_text(encoding="utf-8")
-        assert not any(word in code for word in ("reviewer_notes", "memory", "limits=", "suggest_limits")), name
+        assert not any(word in code for word in ("reviewer_notes", "memory")), name

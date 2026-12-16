@@ -1,7 +1,8 @@
 """Show how data quality changes an analysis: fit mpg ~ weight on
   1. the raw messy data,
   2. the data cleaned with the baseline script's findings,
-  3. the data cleaned with the AI agent's findings (if you've run it),
+  3. the data cleaned with the same script given the ranges in the description,
+  4. the data cleaned with the AI agent's findings (if you've run it),
 and compare each fitted line with the TRUE line from the clean data.
 
     python scripts/regression_demo.py
@@ -22,6 +23,7 @@ import pandas as pd  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from dq_agent.compare import ranges_issues  # noqa: E402
 from dq_agent.fixes import apply_fixes, numeric_pairs  # noqa: E402
 from dq_agent.regression import X, Y, fit, slope_error_pct  # noqa: E402
 from dq_agent.tools import load_csv  # noqa: E402
@@ -29,7 +31,7 @@ from dq_agent.tools import load_csv  # noqa: E402
 # Chart colors (reference palette from the dataviz guidelines)
 SURFACE, INK, INK_2, MUTED, GRID = "#fcfcfb", "#0b0b0b", "#52514e", "#a8a7a1", "#e6e5e1"
 FIT = "#2a78d6"
-XLIM, YLIM = (1400, 5400), (0, 50)
+XLIM, YLIM = (1400, 5400), (0, 66)  # headroom above 47 mpg, so the notes cover no cars
 
 
 def main() -> None:
@@ -44,12 +46,13 @@ def main() -> None:
 
     messy, clean = load_csv(args.messy), load_csv(args.clean)
     versions = [("Raw data (no cleaning)", numeric_pairs(messy, X, Y), None)]
-    runs = [("Cleaned by rule-based script", args.baseline_run)]
+    runs = [("Cleaned by script", args.baseline_run), ("Cleaned by script + ranges", None)]
     if not args.no_agent:
         runs.append(("Cleaned by AI agent", args.agent_run))
     for label, path in runs:
-        if Path(path).exists():
-            issues = json.loads(Path(path).read_text())["issues"]
+        if path is None or Path(path).exists():
+            issues = (ranges_issues("mpg", messy) if path is None
+                      else json.loads(Path(path).read_text(encoding="utf-8"))["issues"])
             fixed, log = apply_fixes(messy, issues)
             versions.append((label, numeric_pairs(fixed, X, Y), log))
         else:
@@ -90,6 +93,7 @@ def main() -> None:
             ax.set_ylabel("Fuel efficiency (mpg)")
         else:
             ax.set_yticklabels([])
+        ax.set_yticks(range(0, 51, 10))
         ax.set_xticks([2000, 3000, 4000, 5000])
         ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
         ax.grid(color=GRID, lw=0.8, zorder=0)
