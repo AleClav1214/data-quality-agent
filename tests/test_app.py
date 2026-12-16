@@ -362,3 +362,15 @@ def test_hostile_text_in_a_file_is_shown_as_plain_text(public_app):
     _click(public_app, "Run audit")
     text = _page_text(public_app)
     assert not any(bad in text for bad in ("<script>", "![x](", "[c](", "<img"))
+
+
+def test_every_page_ends_with_the_author_credit(app):
+    def credits(at):
+        return [c.value for c in at.caption if "Created by Alejandro Clavijo" in c.value]
+
+    assert len(credits(app)) == 1  # before an audit
+    assert "https://www.linkedin.com/in/aleclavijo/" in credits(app)[0]
+    assert len(credits(_click(app, "Run audit"))) == 1  # with results
+    app.selectbox[0].set_value("Upload my own CSV").run()
+    assert not app.exception
+    assert len(credits(app)) == 1  # waiting for a file

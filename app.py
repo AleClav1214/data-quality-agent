@@ -34,12 +34,20 @@ from dq_agent.tools import fingerprint
 ROOT = Path(__file__).resolve().parent
 MAX_STEPS = 30
 REPO = "https://github.com/AleClav1214/data-quality-agent"
+LINKEDIN = "https://www.linkedin.com/in/aleclavijo/"
 UPLOAD = "Upload my own CSV"
 DEMOS = {
     "Demo: car specifications (Auto MPG)": ("mpg_messy", mpg_data.DESCRIPTION, None),
     "Demo: mailroom package log": ("package_log_messy", dataset.DESCRIPTION, dataset.REFERENCE_DATE),
 }
 SCRIPT, AGENT = "Rule-based script", "AI agent"
+
+
+def end_page() -> None:
+    """Show who made the app, then stop. Every path through the page ends here."""
+    st.divider()
+    st.caption(f"Created by Alejandro Clavijo · [LinkedIn]({LINKEDIN}) · [GitHub]({REPO})", text_alignment="center")
+    st.stop()
 
 
 def plain(text) -> str:
@@ -79,7 +87,7 @@ def edit_limits(df, data_id: str, description: str, name: str) -> dict[str, tupl
         lo, hi = (None if pd.isna(v) else float(v) for v in (lo, hi))
         if lo is not None and hi is not None and lo >= hi:
             st.error(f"For {plain(c)}, the lowest value must be below the highest.")
-            st.stop()
+            end_page()
         if lo is not None or hi is not None:
             limits[c] = (lo, hi)
     return limits
@@ -149,12 +157,12 @@ if source == UPLOAD:
                    f"Limits: {PUBLIC_MAX_BYTES / 1e6:.0f} MB, {PUBLIC_MAX_ROWS:,} rows, {PUBLIC_MAX_COLUMNS} columns.")
     if upload is None:
         st.info("Choose a CSV file to continue, or pick a demo dataset above.")
-        st.stop()
+        end_page()
     try:
         df = read_upload(upload.getvalue(), public=not PRIVATE)
     except ValueError as exc:
         st.error(str(exc))
-        st.stop()
+        end_page()
     name, default_description, default_date = Path(upload.name).stem, "", None
 else:
     name, default_description, default_date = DEMOS[source]
@@ -176,7 +184,7 @@ try:
     remembered = memory.for_file(memory.load(feedback_store()), df)
 except ValueError as exc:
     st.error(str(exc))
-    st.stop()
+    end_page()
 # Always reserve this spot: if it appeared only after the first save, every panel below would shift by one.
 memory_spot = st.container()
 if remembered:
@@ -227,7 +235,7 @@ if st.button("Run audit", type="primary", disabled=not ready) and ready:
 
 audit = st.session_state.get("audit")
 if audit is None or audit["data_id"] != data_id:  # never show one file's findings next to another
-    st.stop()
+    end_page()
 state = audit["state"]
 
 # ---- 3. Review -------------------------------------------------------------
@@ -320,3 +328,5 @@ st.download_button("Download the decisions (CSV)", issues_csv(state.issues, appr
 st.download_button("Download the full report (web page)", build_html(state, name, audit["mode"], approved, kept, notes),
                    f"{name}_report.html", "text/html")
 st.caption("Original data unchanged: " + ("yes, verified by fingerprint." if state.data_unchanged() else "NO."))
+
+end_page()
