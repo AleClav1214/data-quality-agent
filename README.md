@@ -6,9 +6,9 @@ Instead of running a fixed list of checks, the agent **decides which checks fit 
 
 **Status:** the checks, the script, the review app, and the evaluation are built and tested. The agent has been tested with a fake AI client only. Its real results are still to come, and they are marked as pending everywhere below.
 
-![Reviewing one issue in the app](docs/app_review.jpg)
+<img src="docs/app_2_review_issue.png" width="680" alt="One issue in the review app: five cars with impossible fuel efficiency, such as 288 mpg, and a ticked box to approve removing them">
 
-*The review app. The script flagged 199 blank pickup dates. The reviewer marked them as fine and said why, so no rows are removed, and the app remembers the reason.*
+*The review app showing one issue: five cars with impossible fuel efficiency, such as 288 mpg. It says exactly what approving the fix will do, and a person decides.*
 
 ## Try it
 
@@ -176,6 +176,14 @@ python scripts/run_audit.py my_data.csv --mode agent \
 2. **Run the audit** with the rule-based script or the AI agent.
 3. **Review each issue:** see the affected rows, tick any that are fine, say why, and approve the fixes you accept.
 4. **Download** the cleaned copy, a record of every decision, and a report that opens in any browser.
+
+| Choose the data and check the ranges | Say which rows are fine, and why |
+| --- | --- |
+| <img src="docs/app_1_choose_data.png" width="420" alt="Choosing the car dataset, with realistic ranges filled in from its description"> | <img src="docs/app_3_feedback.png" width="420" alt="199 blank pickup dates marked as fine, with the reason saved for next time"> |
+
+On the right, the script flagged 199 blank pickup dates. The reviewer marked them all as fine, because those packages are still waiting or were returned. No rows are removed, and the app remembers the reason for next time.
+
+<img src="docs/app_4_download.png" width="680" alt="Download step: 5 of 8 fixes approved, 400 rows before and 377 after">
 
 The same app has two versions:
 
