@@ -234,17 +234,6 @@ tests/          96 tests, including an end-to-end loop test with a fake API clie
 data/source/    original Auto MPG file
 ```
 
-## Talking points
-
-- **What it is:** "An agent that audits datasets. It picks the right checks, runs them as Python functions, digs deeper when something looks off, and writes a prioritized report with suggested fixes."
-- **Why data quality matters:** "On Auto MPG, a few typos turned a strong relationship (R² 0.69) into almost nothing (R² 0.01). The fitted slope was 93% wrong. After cleaning, it was within a few percent."
-- **Why not a script:** "I tested that. A script with no knowledge of the data missed weights entered in kilograms. Once I gave it realistic ranges, it caught almost everything, so ranges alone don't justify an agent. What the script still can't do is tell that 199 blank pickup dates are normal. Whether the agent can, and whether it finds the ranges by itself, is what my evaluation measures."
-- **How I prevented hallucination:** "The model never calculates anything. Every count comes from code, and issues reference finding IDs whose rows the code attaches."
-- **Safety:** "The audit is read-only, verified with a fingerprint. A person approves every fix before it's applied to a copy. The public demo can't use my API key, and a step limit caps cost."
-- **How it uses feedback:** "Reviewers mark rows as fine and say why. The app remembers that and gives the reasons to the agent as context. The model itself isn't retrained, and my evaluation never uses the feedback, because that would inflate the scores."
-- **How I know it works:** "I planted errors with an answer key, measured precision and recall, and checked how close each cleaned dataset's regression came to the true slope."
-- **Where a client would use it:** Before a system migration, before building a dashboard, or as a recurring data-quality monitor.
-
 ## Ideas to extend it
 
 - Run the agent several times and report how consistent its choices are
