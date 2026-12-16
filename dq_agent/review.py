@@ -16,6 +16,10 @@ from .tools import AuditState, profile_dataset
 
 MAX_PREVIEW_ROWS = 1000
 
+# Limits for the public version, so one visitor's huge file can't slow the
+# app down for everyone. There are none on your own computer.
+PUBLIC_MAX_BYTES, PUBLIC_MAX_ROWS, PUBLIC_MAX_COLUMNS, PUBLIC_MAX_CELL = 5_000_000, 10_000, 30, 2_000
+
 # What each entry in apply_fixes' log means to the person approving it.
 EFFECTS = {
     "rows excluded": "remove {n} (the right value isn't known)",
@@ -26,9 +30,11 @@ EFFECTS = {
 }
 
 
-def read_upload(data: bytes) -> pd.DataFrame:
+def read_upload(data: bytes, public: bool = False) -> pd.DataFrame:
     """Read an uploaded CSV as raw text, like tools.load_csv. Raises ValueError
     with a message a non-technical person can act on."""
+    if public and len(data) > PUBLIC_MAX_BYTES:
+        raise ValueError(f"The public demo takes files up to {PUBLIC_MAX_BYTES / 1e6:.0f} MB.")
     for encoding in ("utf-8-sig", "cp1252"):  # cp1252: CSVs saved by older Excel
         try:
             df = pd.read_csv(io.BytesIO(data), dtype=str, keep_default_na=False, encoding=encoding)
@@ -45,6 +51,14 @@ def read_upload(data: bytes) -> pd.DataFrame:
         raise ValueError("Some rows have more values than there are column names. Check the header row.")
     if df.empty:
         raise ValueError("The file has column names but no rows.")
+    if public:
+        if len(df) > PUBLIC_MAX_ROWS or len(df.columns) > PUBLIC_MAX_COLUMNS:
+            raise ValueError(f"The public demo takes files up to {PUBLIC_MAX_ROWS:,} rows and "
+                             f"{PUBLIC_MAX_COLUMNS} columns. This one has {len(df):,} rows and "
+                             f"{len(df.columns):,} columns.")
+        longest = max([len(str(c)) for c in df.columns] + [int(df[c].str.len().max()) for c in df.columns])
+        if longest > PUBLIC_MAX_CELL:
+            raise ValueError(f"The public demo takes values up to {PUBLIC_MAX_CELL:,} characters long.")
     return df
 
 

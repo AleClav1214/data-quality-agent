@@ -162,7 +162,11 @@ def profile_dataset(state: AuditState) -> dict:
         present = _present(df, col)
         n_present = len(present)
         numeric_share = pd.to_numeric(present, errors="coerce").notna().mean() if n_present else 0
-        date_share = _parse_dates_loose(present).notna().mean() if n_present else 0
+        date_share = 0
+        if n_present and numeric_share < 0.5:  # only then can it be a date; each distinct value is read once
+            distinct = pd.Series(present.unique())
+            is_date = _parse_dates_loose(distinct).notna().to_numpy()
+            date_share = present.isin(distinct[is_date]).mean()
         if numeric_share >= 0.9:
             inferred = "numeric"
         elif date_share >= 0.8 and numeric_share < 0.5:

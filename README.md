@@ -186,6 +186,7 @@ The same app has two versions:
 | Rule-based script | Yes | Yes |
 | AI agent | Yes, with your own API key | No, so visitors can't spend the owner's credit |
 | Feedback | Remembered in a file on your computer | Kept for that visit only |
+| Upload size | Up to 20 MB | Up to 5 MB, 10,000 rows, and 30 columns |
 
 The public version is the default, so forgetting a setting can't expose the API key. Don't upload confidential data to a public copy: the file goes to the server running it.
 
@@ -221,7 +222,7 @@ dq_agent/
   config.py     API key, model and privacy settings, shared by the app and run_all
   compare.py    agent vs. script vs. reference points, computed fresh each run
 scripts/        run_all · make_dataset · run_audit · evaluate · regression_demo · cleaning_chart
-tests/          90 tests, including an end-to-end loop test with a fake API client
+tests/          96 tests, including an end-to-end loop test with a fake API client
 data/source/    original Auto MPG file
 ```
 

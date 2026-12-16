@@ -26,8 +26,9 @@ from dq_agent.baseline import run_baseline
 from dq_agent.config import DEV_MODEL, api_key_problem, is_private, load_dotenv
 from dq_agent.fixes import apply_fixes
 from dq_agent.report import SEVERITY_ORDER, build_html, issues_csv
-from dq_agent.review import (MAX_PREVIEW_ROWS, affected_rows, fix_effect, numeric_columns, read_upload,
-                             suggest_limits, without_rows)
+from dq_agent.review import (MAX_PREVIEW_ROWS, PUBLIC_MAX_BYTES, PUBLIC_MAX_COLUMNS, PUBLIC_MAX_ROWS,
+                             affected_rows, fix_effect, numeric_columns, read_upload, suggest_limits,
+                             without_rows)
 from dq_agent.tools import fingerprint
 
 ROOT = Path(__file__).resolve().parent
@@ -54,9 +55,12 @@ def feedback_store() -> Path | list:
     return Path(os.environ.get("DQ_AGENT_MEMORY") or ROOT / "memory" / "feedback.json")
 
 
-def edit_limits(df, description: str, name: str) -> dict[str, tuple]:
+def edit_limits(df, data_id: str, description: str, name: str) -> dict[str, tuple]:
     """A small table of realistic ranges, filled in from the description."""
-    columns = numeric_columns(df)
+    if st.session_state.get("columns_of") != data_id:  # work this out once per file, not on every click
+        st.session_state["numeric_columns"] = numeric_columns(df)
+        st.session_state["columns_of"] = data_id
+    columns = st.session_state["numeric_columns"]
     if not columns:
         return {}
     found = suggest_limits(description, columns)
@@ -141,12 +145,13 @@ if source == UPLOAD:
     upload = st.file_uploader("CSV file", type="csv")
     if not PRIVATE:
         st.caption("Your file goes to the server running this demo, is used for this visit only, and isn't saved by "
-                   "the app. Please don't upload personal or confidential data.")
+                   "the app. Please don't upload personal or confidential data. "
+                   f"Limits: {PUBLIC_MAX_BYTES / 1e6:.0f} MB, {PUBLIC_MAX_ROWS:,} rows, {PUBLIC_MAX_COLUMNS} columns.")
     if upload is None:
         st.info("Choose a CSV file to continue, or pick a demo dataset above.")
         st.stop()
     try:
-        df = read_upload(upload.getvalue())
+        df = read_upload(upload.getvalue(), public=not PRIVATE)
     except ValueError as exc:
         st.error(str(exc))
         st.stop()
@@ -158,13 +163,14 @@ else:
 st.caption(f"{len(df):,} rows, {len(df.columns)} columns")
 st.dataframe(df.head(5), hide_index=True)
 description = st.text_area(
-    "What does this data represent?", default_description, key=f"description_{name}", height=140,
+    "What does this data represent?", default_description, key=f"description_{name}", height=140, max_chars=4000,
     help="Only the AI agent uses this. Say what one row is, which IDs are unique, and what values are realistic.")
 audit_date = st.date_input("Today's date for the audit",
                            date.fromisoformat(default_date) if default_date else "today",
                            key=f"date_{name}", help="Dates after this day are flagged as being in the future.")
 
-limits = edit_limits(df, description, name)
+data_id = fingerprint(df)
+limits = edit_limits(df, data_id, description, name)
 
 try:
     remembered = memory.for_file(memory.load(feedback_store()), df)
@@ -205,7 +211,6 @@ if mode == AGENT:
                    + (", along with the feedback remembered for this kind of file." if remembered else "."))
         ready = st.checkbox("I accept the cost, and this data may be sent")
 
-data_id = fingerprint(df)
 if st.button("Run audit", type="primary", disabled=not ready) and ready:
     if mode == AGENT:
         ranges = "; ".join(f"{c}: lowest {'any' if lo is None else lo}, highest {'any' if hi is None else hi}"
@@ -274,7 +279,7 @@ for issue in sorted(state.issues, key=lambda i: (SEVERITY_ORDER[i["severity"]], 
             picked = st.dataframe(affected_rows(df, issue), key=table_key, on_select="rerun",
                                   selection_mode="multi-row")
             fine = [issue["rows"][p] for p in picked.selection.rows] + unseen
-            st.text_area("Why are these rows fine, or why shouldn't this change be made?", key=note_key, height=80,
+            st.text_area("Why are these rows fine, or why shouldn't this change be made?", key=note_key, height=80, max_chars=1000,
                          placeholder="For example: heavy, but a normal weight for a large box")
             st.button("Save feedback", key=f"save_{audit['run']}_{iid}", on_click=save_feedback,
                       args=(df, issue, table_key, note_key, unseen),

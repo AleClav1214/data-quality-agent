@@ -4,3 +4,4 @@ anthropic>=0.40
 pytest>=7.0
 matplotlib>=3.7
 streamlit==1.68.*
+pillow>=13.0  # used by streamlit and matplotlib; older versions have known security holes

@@ -334,3 +334,31 @@ def test_public_feedback_is_kept_for_one_visit_and_not_written(public_app, monke
     someone_else.selectbox[0].select(PACKAGES).run()
     _click(someone_else, "Run audit")
     assert "seen on the scale" not in _page_text(someone_else)
+
+
+@pytest.mark.parametrize("data, message", [
+    (b"a\n" + b"1\n" * 10_001, "10,000 rows"),
+    (",".join(f"c{i}" for i in range(31)).encode() + b"\n" + b",".join([b"1"] * 31), "30 columns"),
+    (b"a,b\n" + b"x" * 2_001 + b",1\n", "2,000 characters"),
+    (b"a\n" + b"x" * 5_000_000, "5 MB")], ids=["rows", "columns", "long value", "size"])
+def test_public_version_limits_huge_files_and_private_does_not(data, message):
+    with pytest.raises(ValueError, match=message):
+        read_upload(data, public=True)
+    assert len(read_upload(data)) > 0
+
+
+def test_public_app_applies_the_limits(public_app):
+    public_app.selectbox[0].select("Upload my own CSV").run()
+    public_app.file_uploader[0].set_value(("big.csv", b"a\n" + b"1\n" * 10_001, "text/csv")).run()
+    assert not public_app.exception and "10,000 rows" in _page_text(public_app) and not public_app.button
+
+
+def test_hostile_text_in_a_file_is_shown_as_plain_text(public_app):
+    """Column names and values can't add scripts, links or images to the page."""
+    data = ("<script>alert(1)</script>,![x](http://evil.test/a.png),[c](javascript:alert(1))\n"
+            + "<img src=x>,=1+1,\n" * 5).encode()
+    public_app.selectbox[0].select("Upload my own CSV").run()
+    public_app.file_uploader[0].set_value(("../../x.csv", data, "text/csv")).run()
+    _click(public_app, "Run audit")
+    text = _page_text(public_app)
+    assert not any(bad in text for bad in ("<script>", "![x](", "[c](", "<img"))
