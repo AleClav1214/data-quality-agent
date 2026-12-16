@@ -7,7 +7,8 @@ never modified; a new one is returned.
 Fix policy by issue category:
   duplicate_row     keep the first copy, drop the rest
   category_variant  rename to the standard label
-  date_format       convert to YYYY-MM-DD (drop the row if it can't be read)
+  date_format       convert to YYYY-MM-DD (drop the row if it can't be read, or if
+                    day and month could be swapped and nothing in the column says which)
   invalid_format    numbers typed with units/commas ('3,504 lbs') -> 3504;
                     anything else is dropped
   everything else   (missing, out_of_range, bad dates, duplicate IDs)
@@ -16,6 +17,7 @@ Fix policy by issue category:
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 
 import pandas as pd
@@ -26,6 +28,41 @@ from .tools import _is_missing, _present, category_variant_map
 def _numeric_column(df: pd.DataFrame, column: str) -> bool:
     present = _present(df, column)
     return len(present) > 0 and pd.to_numeric(present, errors="coerce").notna().mean() >= 0.8
+
+
+_NUMERIC_DATE = re.compile(r"(\d{1,2})([/.\-])(\d{1,2})\2(\d{4}|\d{2})")
+
+
+def _day_first_by_separator(values: pd.Series) -> dict[str, bool]:
+    """Is 05-03-2026 March 5 or May 3? Other dates in the column written with the
+    same separator can tell: 25-03-2026 must be day first, 03/25/2026 month first.
+    Separators with no evidence, or conflicting evidence, are left out."""
+    seen: dict[str, set[bool]] = {}
+    for v in values:
+        m = _NUMERIC_DATE.fullmatch(v.strip())
+        if m and (int(m[1]) > 12) != (int(m[3]) > 12):
+            seen.setdefault(m[2], set()).add(int(m[1]) > 12)
+    return {sep: kinds.pop() for sep, kinds in seen.items() if len(kinds) == 1}
+
+
+def _read_date(text: str, day_first: dict[str, bool]) -> pd.Timestamp:
+    """The date, or NaT when it can't be read with certainty. Never guesses."""
+    m = _NUMERIC_DATE.fullmatch(text.strip())
+    if not m:
+        return pd.to_datetime(text, format="mixed", errors="coerce")
+    a, b, year = int(m[1]), int(m[3]), m[4]
+    if len(year) == 2:  # 05-03-26 could even start with the year
+        return pd.NaT
+    if a > 12 or b > 12:
+        is_day_first = a > 12
+    elif a == b:
+        is_day_first = True
+    elif m[2] in day_first:
+        is_day_first = day_first[m[2]]
+    else:
+        return pd.NaT
+    day, month = (a, b) if is_day_first else (b, a)
+    return pd.to_datetime(f"{year}-{month:02d}-{day:02d}", format="%Y-%m-%d", errors="coerce")
 
 
 def apply_fixes(df: pd.DataFrame, issues: list[dict],
@@ -54,8 +91,9 @@ def apply_fixes(df: pd.DataFrame, issues: list[dict],
                     log["labels standardized"] += 1
 
         elif cat == "date_format" and col in out.columns:
+            day_first = _day_first_by_separator(_present(df, col))
             for r in rows:
-                d = pd.to_datetime(out.at[r, col], format="mixed", errors="coerce")
+                d = _read_date(str(out.at[r, col]), day_first)
                 if pd.isna(d):
                     exclude.add(r)
                     log["rows excluded"] += 1

@@ -29,10 +29,9 @@ sys.path.insert(0, str(ROOT))
 
 from dq_agent.agent import BUILTIN_MODEL  # noqa: E402
 from dq_agent.compare import DATASETS, build_summary, format_summary  # noqa: E402
+from dq_agent.config import DEV_MODEL, api_key_problem, load_dotenv  # noqa: E402
 
-DEV_MODEL = "claude-haiku-5-5"
 MAX_STEPS = 30
-PLACEHOLDER_KEYS = {"your-key-here", "your-api-key", "sk-ant-..."}
 
 KEY_HELP = """\
 {problem}
@@ -44,28 +43,6 @@ The agent steps need an Anthropic API key (console.anthropic.com). Either:
   or a .env file in the project folder:  ANTHROPIC_API_KEY=your-key   (.env is git-ignored)
 
 To check everything else without a key:  python scripts/run_all.py --baseline-only"""
-
-
-def load_dotenv(path: Path) -> None:
-    """Read KEY=VALUE lines from .env into the environment without
-    overriding variables that are already set. Values are never printed."""
-    if not path.exists():
-        return
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
-
-
-def api_key_problem(env: dict) -> str | None:
-    key = env.get("ANTHROPIC_API_KEY", "").strip()
-    if not key:
-        return "ANTHROPIC_API_KEY is not set."
-    if key in PLACEHOLDER_KEYS or key.lower().startswith("your"):
-        return "ANTHROPIC_API_KEY still has the placeholder value from .env.example."
-    return None
 
 
 def choose_model(final: bool, env: dict) -> str:

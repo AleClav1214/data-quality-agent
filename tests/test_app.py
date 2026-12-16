@@ -1,0 +1,190 @@
+"""Test the review app (app.py) and its helpers without a browser, an API key
+or any API calls. Streamlit's AppTest runs the real page."""
+
+import csv
+import io
+from pathlib import Path
+
+import anthropic
+import pandas as pd
+import pytest
+from streamlit.testing.v1 import AppTest
+
+import dq_agent.agent
+from dq_agent.baseline import run_baseline
+from dq_agent.report import build_html, issues_csv
+from dq_agent.review import affected_rows, fix_effect, read_upload
+
+APP = str(Path(__file__).resolve().parents[1] / "app.py")
+SECRET = "sk-ant-test-DO-NOT-SHOW-1234"
+
+
+@pytest.fixture
+def app(monkeypatch):
+    """The page with no usable key. Set to empty (not deleted) so that a real
+    .env file in the project can't fill it in during tests."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    monkeypatch.delenv("DQ_AGENT_MODEL", raising=False)
+    at = AppTest.from_file(APP, default_timeout=60).run()
+    assert not at.exception
+    return at
+
+
+def _click(at, label):
+    next(b for b in at.button if b.label == label).click()
+    at.run()
+    assert not at.exception
+    return at
+
+
+def _approvals(at):
+    return [c for c in at.checkbox if c.label == "Approve this fix"]
+
+
+def _metrics(at):
+    return {m.label: m.value for m in at.metric}
+
+
+def _page_text(at):
+    return "\n".join(str(e.value) for kind in (at.markdown, at.caption, at.warning, at.info, at.error, at.text)
+                     for e in kind)
+
+
+# ---- helpers ---------------------------------------------------------------
+
+def test_read_upload_keeps_values_as_typed_and_reads_excel_files():
+    df = read_upload("﻿id,when\n007,01/02/2026\n,N/A\n".encode("utf-8"))
+    assert df.columns.tolist() == ["id", "when"] and df["id"].tolist() == ["007", ""]
+    assert read_upload("name\nJosé\n".encode("cp1252"))["name"].tolist() == ["José"]
+
+
+@pytest.mark.parametrize("data, message", [
+    (b"", "empty"), (b"a,b\n", "no rows"), (b"a,b\n1,2,3\n", "more values"), (b'a,b\n"1,2\n', "valid CSV")])
+def test_bad_uploads_get_a_readable_message(data, message):
+    with pytest.raises(ValueError, match=message):
+        read_upload(data)
+
+
+def test_fix_effect_describes_what_really_happens():
+    df = pd.DataFrame({"w": ["1", "2,000", "3", "4", "5", ""]})
+    number = {"issue_id": "I01", "category": "invalid_format", "column": "w", "rows": [1]}
+    blank = {"issue_id": "I02", "category": "missing", "column": "w", "rows": [5]}
+    assert "plain number in 1 row" in fix_effect(df, number)
+    assert fix_effect(df, blank).startswith("Remove 1 row")  # not "fill in", whatever the advice says
+    assert affected_rows(df, blank).index.tolist() == [7]  # row 5 is line 7 in Excel
+
+
+def test_decisions_file_records_yes_and_no():
+    state = run_baseline(pd.DataFrame({"a": ["1", "", "3"], "b": ["x", "x", ""]}))
+    rows = list(csv.DictReader(io.StringIO(issues_csv(state.issues, {"I01"}))))
+    assert [r["approved"] for r in rows] == ["yes"] + ["no"] * (len(rows) - 1) and len(rows) > 1
+    assert {r["approved"] for r in csv.DictReader(io.StringIO(issues_csv(state.issues)))} == {""}
+
+
+def test_html_report_records_decisions_and_escapes_file_content():
+    df = pd.DataFrame({"a": ["1", "", "3"], "<img src=x>": ["x", "x", ""]})
+    state = run_baseline(df)
+    state.summary = "<script>alert(1)</script>"
+    page = build_html(state, "my <file>", "Rule-based script", {"I01"})
+    assert "<script" not in page and "<img" not in page and "my &lt;file&gt;" in page
+    assert page.count("<td>Approved</td>") == 1
+    assert page.count("<td>Not approved</td>") == len(state.issues) - 1
+    assert "Decision" not in build_html(state, "x", "agent")  # not reviewed yet, so none is claimed
+
+
+# ---- the page --------------------------------------------------------------
+
+def test_demo_works_without_a_key_and_nothing_is_preapproved(app):
+    _click(app, "Run audit")
+    boxes = _approvals(app)
+    assert boxes and not any(b.value for b in boxes)
+    assert _metrics(app)["Rows before"] == _metrics(app)["Rows after"] == "400"
+    assert next(d for d in app.download_button if "cleaned" in d.label).disabled
+
+
+def test_only_the_ticked_fix_is_applied(app):
+    _click(app, "Run audit")
+    state = app.session_state["audit"]["state"]
+    dupes = next(i for i in state.issues if i["category"] == "duplicate_row")
+    next(b for b in _approvals(app) if b.key.endswith(dupes["issue_id"])).check()
+    app.run()
+    assert _metrics(app)["Rows after"] == "392"  # the 8 extra copies and nothing else
+    assert _metrics(app)["Fixes approved"] == f"1 of {len(state.issues)}"
+    assert state.data_unchanged()
+    assert not next(d for d in app.download_button if "cleaned" in d.label).disabled
+
+
+def test_results_never_carry_over_to_other_data_or_a_new_run(app):
+    _click(app, "Run audit")
+    _approvals(app)[0].check()
+    app.run()
+    _click(app, "Run audit")
+    assert not any(b.value for b in _approvals(app))  # new run, fresh decisions
+    app.selectbox[0].select("Demo: mailroom package log").run()
+    assert not _approvals(app) and not app.metric
+
+
+def test_agent_is_blocked_without_a_key(app):
+    app.radio[0].set_value("AI agent").run()
+    assert next(b for b in app.button if b.label == "Run audit").disabled
+    assert "ANTHROPIC_API_KEY is not set" in _page_text(app)
+
+
+def test_agent_needs_consent_and_never_shows_the_key(app, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", SECRET)
+    seen = {}
+
+    def fake_agent(df, **kw):
+        seen.update(kw)
+        kw["log"]("[step 1] profile_dataset({}) -> no problems")
+        state = run_baseline(df)
+        state.model, state.summary = kw["model"], "![x](http://example.com/leak) done"
+        return state
+
+    monkeypatch.setattr(dq_agent.agent, "run_agent", fake_agent)
+    app.radio[0].set_value("AI agent").run()
+    assert next(b for b in app.button if b.label == "Run audit").disabled  # not until the cost is accepted
+    assert "up to 30 calls to claude-haiku-5-5" in _page_text(app)
+    app.checkbox[0].check().run()
+    _click(app, "Run audit")
+    assert seen["model"] == "claude-haiku-5-5" and seen["max_steps"] == 30
+    assert "car models" in seen["dataset_description"]
+    assert _approvals(app)
+    text = _page_text(app)
+    assert SECRET not in text
+    assert "![x](" not in text  # model output is shown as plain text, so it can't load images or links
+
+
+def test_api_errors_are_explained_not_crashed(app, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", SECRET)
+
+    def no_network(df, **kw):
+        raise anthropic.APIConnectionError(request=None)
+
+    monkeypatch.setattr(dq_agent.agent, "run_agent", no_network)
+    app.radio[0].set_value("AI agent").run()
+    app.checkbox[0].check().run()
+    _click(app, "Run audit")
+    assert "internet connection" in _page_text(app) and not _approvals(app)
+
+
+def test_uploading_a_file_with_awkward_content(app):
+    """Symbols that mean something in Markdown, and a column that has the same
+    name as the row preview's label (this once crashed the page)."""
+    data = ("Row in file,price_$,note\n" + "".join(f"{i},{i}.5,*ok* [x](y)\n" for i in range(1, 30))
+            + "30,,$5 $6\n30,,$5 $6\n").encode("utf-8")
+    app.selectbox[0].select("Upload my own CSV").run()
+    assert not app.button  # nothing to run until a file is chosen
+    app.file_uploader[0].set_value(("mine.csv", data, "text/csv")).run()
+    assert not app.exception
+    _click(app, "Run audit")
+    for box in _approvals(app):
+        box.check()
+    app.run()
+    assert not app.exception and _metrics(app)["Rows before"] == "31"
+
+
+def test_uploading_an_empty_file_explains_the_problem(app):
+    app.selectbox[0].select("Upload my own CSV").run()
+    app.file_uploader[0].set_value(("mine.csv", b"", "text/csv")).run()
+    assert not app.exception and "The file is empty" in _page_text(app)

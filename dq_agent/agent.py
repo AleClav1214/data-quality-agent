@@ -11,6 +11,7 @@ tools, or hits the step limit (a guardrail against runaway cost).
 from __future__ import annotations
 
 import os
+from typing import Callable
 
 import pandas as pd
 
@@ -56,9 +57,11 @@ def _block_to_dict(block) -> dict:
 
 def run_agent(df: pd.DataFrame, *, dataset_description: str = "", client=None,
               model: str = DEFAULT_MODEL, max_steps: int = 30,
-              reference_date: str | None = None, verbose: bool = True) -> AuditState:
+              reference_date: str | None = None, verbose: bool = True,
+              log: Callable[[str], None] = print) -> AuditState:
     """Run the audit. Returns the AuditState holding findings, logged
-    issues, the tool log, and the agent's summary."""
+    issues, the tool log, and the agent's summary. Progress lines go to
+    `log` (the app shows them live); verbose=False turns them off."""
     state = AuditState(df=df, model=model)
     state.usage = {"api_calls": 0, **{k: 0 for k in USAGE_FIELDS}}
     if reference_date:
@@ -91,7 +94,7 @@ def run_agent(df: pd.DataFrame, *, dataset_description: str = "", client=None,
         if verbose:
             for b in content:
                 if b["type"] == "text" and b["text"].strip():
-                    print(f"[step {step}] thinking: {b['text'].strip()[:300]}")
+                    log(f"[step {step}] thinking: {b['text'].strip()[:300]}")
 
         tool_calls = [b for b in content if b["type"] == "tool_use"]
         if not tool_calls:
@@ -105,7 +108,7 @@ def run_agent(df: pd.DataFrame, *, dataset_description: str = "", client=None,
                 found = [f["finding_id"] for f in result.get("findings", [])]
                 status = result.get("error") or (f"findings {found}" if found else
                                                  result.get("status") or "no problems")
-                print(f"[step {step}] {call['name']}({call['input']}) -> {status}")
+                log(f"[step {step}] {call['name']}({call['input']}) -> {status}")
             results.append({"type": "tool_result", "tool_use_id": call["id"],
                             "content": to_model_text(result),
                             "is_error": "error" in result})

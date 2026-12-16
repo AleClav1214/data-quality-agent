@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from dq_agent import mpg_data
+from dq_agent import dataset, mpg_data
 from dq_agent.baseline import run_baseline
 from dq_agent.evaluate import score
 from dq_agent.fixes import apply_fixes, numeric_pairs
@@ -69,3 +69,33 @@ def test_cleaning_moves_slope_toward_truth():
 
     card = score(state.issues, truth).set_index("category")
     assert card.loc["out_of_range", "missed"] == 6  # the kilogram entries
+
+
+def _date_issue(rows):
+    return [{"issue_id": "I01", "category": "date_format", "column": "d", "rows": rows}]
+
+
+def test_ambiguous_dates_use_evidence_from_the_column():
+    # 25-03-2026 proves dashes are day first; 03/25/2026 proves slashes are month first
+    df = pd.DataFrame({"d": ["2026-01-01", "25-03-2026", "05-03-2026", "03/25/2026", "05/03/2026", "March 5, 2026"]})
+    fixed, log = apply_fixes(df, _date_issue([1, 2, 3, 4, 5]))
+    assert fixed["d"].tolist() == ["2026-01-01", "2026-03-25", "2026-03-05", "2026-03-25", "2026-05-03", "2026-03-05"]
+    assert log["dates reformatted"] == 5
+
+
+def test_ambiguous_dates_without_evidence_are_left_out_not_guessed():
+    df = pd.DataFrame({"d": ["2026-01-01", "05-03-2026", "05/03/26", "31.02.2026"]})
+    fixed, log = apply_fixes(df, _date_issue([1, 2, 3]))
+    assert fixed["d"].tolist() == ["2026-01-01"] and log["rows excluded"] == 3
+
+
+def test_reformatted_package_dates_match_the_true_dates():
+    """A date fix must never write a wrong date (it once swapped day and month)."""
+    messy, truth, clean = dataset.generate(seed=42)
+    true_dates = clean.set_index("package_id")["arrival_date"]
+    rows = truth[truth["category"] == "date_format"]["row_index"].tolist()
+    fixed, _ = apply_fixes(messy, [{"issue_id": "I01", "category": "date_format",
+                                    "column": "arrival_date", "rows": rows}])
+    kept = [r for r in rows if r in fixed.index]
+    assert len(kept) == 30
+    assert all(fixed.at[r, "arrival_date"] == true_dates[fixed.at[r, "package_id"]] for r in kept)

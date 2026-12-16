@@ -143,9 +143,25 @@ python scripts/run_audit.py my_data.csv --mode agent \
   --description "Monthly sales by store. order_id must be unique. quantity is 1-500."
 ```
 
+## Review app
+
+```bash
+streamlit run app.py
+```
+
+![Reviewing one issue in the app](docs/app_review.jpg)
+
+Upload a CSV or pick a demo dataset, run the script or the agent, look at the affected rows, tick the fixes you accept, and download the cleaned copy, a record of every decision, and a report that opens in any browser. The demo data and the script work without an API key.
+
+- **Nothing is approved in advance.** Each issue says what approving it will really do ("Remove 6 rows"), worked out by applying the fix to a copy.
+- **The agent asks first.** Before a run, the app states the maximum number of API calls and that sample values, including a few whole rows, are sent to Anthropic. Don't send data you aren't allowed to share.
+- **The app opens only on your own computer** (`.streamlit/config.toml`), so nobody else on the network can spend your API credit.
+- **Dates are never guessed.** `05-03-2026` is converted only when other dates in the column show whether the day or the month comes first. Otherwise the row is left out.
+
 ## Project layout
 
 ```
+app.py          Streamlit review app
 dq_agent/
   tools.py      read-only check functions + AuditState (the agent's memory)
   registry.py   tool schemas for the model + dispatcher
@@ -157,9 +173,11 @@ dq_agent/
   dataset.py    synthetic package log with planted errors
   evaluate.py   precision / recall scoring
   regression.py slope fit and slope error, shared by the chart and the summary
+  review.py     upload reading and plain-language fix descriptions for the app
+  config.py     API key check and model setting, shared by the app and run_all
   compare.py    agent vs. script vs. reference points, computed fresh each run
 scripts/        run_all · make_dataset · run_audit · evaluate · regression_demo · cleaning_chart
-tests/          48 tests, including an end-to-end loop test with a fake API client
+tests/          67 tests, including an end-to-end loop test with a fake API client
 data/source/    original Auto MPG file
 ```
 
@@ -175,5 +193,4 @@ data/source/    original Auto MPG file
 
 ## Ideas to extend it
 
-- Streamlit web page to upload a CSV, review issues, tick "approve," and download the cleaned file
 - Run the agent several times and report how consistent its choices are
