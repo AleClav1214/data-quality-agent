@@ -25,7 +25,7 @@ EFFECTS = {
     "rows excluded": "remove {n} (the right value isn't known)",
     "duplicate copies removed": "remove {n} that are extra copies, keeping the first of each",
     "labels standardized": "correct the spelling in {n}",
-    "dates reformatted": "rewrite the date as YYYY-MM-DD in {n}",
+    "dates reformatted": "rewrite the date as YYYY-MM-DD in {n}, keeping any time",
     "numbers recovered from text": "turn the text into a plain number in {n}",
 }
 

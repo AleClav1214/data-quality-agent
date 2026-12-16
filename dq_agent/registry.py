@@ -60,7 +60,8 @@ TOOL_SPECS: list[dict] = [
     },
     {
         "name": "check_date_values",
-        "description": "Check that a date column uses one format (default YYYY-MM-DD, i.e. %Y-%m-%d) "
+        "description": "Check that a date column uses one format (default YYYY-MM-DD, i.e. %Y-%m-%d, "
+                       "with or without a time after it) "
                        "and falls within [min_date, max_date]. max_date defaults to the reference "
                        "date, so future dates are flagged.",
         "input_schema": {"type": "object", "properties": {

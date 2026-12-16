@@ -141,12 +141,31 @@ def _result(state: AuditState, check: str, column, findings: list[Finding], **ex
     return out
 
 
+_TIME = r"\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*[AaPp][Mm])?"
+_OFFSET = r"\s*(?:Z|[+-]\d{2}:?\d{2})"  # time zone, e.g. Z or -05:00
+_ISO_WITH_TIME = rf"(\d{{4}}-\d{{2}}-\d{{2}}[T ]\d{{2}}:\d{{2}}(?::\d{{2}}(?:\.\d+)?)?)(?:{_OFFSET})?"
+
+
+def _has_time(values: pd.Series) -> pd.Series:
+    return values.str.contains(r"\d:\d{2}", regex=True)
+
+
 def _parse_dates_strict(values: pd.Series, fmt: str) -> pd.Series:
-    return pd.to_datetime(values, format=fmt, errors="coerce")
+    """Dates written as `fmt`. The standard YYYY-MM-DD may also carry a time
+    ('2024-10-24T09:30:00'), which is normal in exported data. A time zone is
+    ignored, so every value is compared by the time that was written down."""
+    parsed = pd.to_datetime(values, format=fmt, errors="coerce")
+    if fmt == "%Y-%m-%d":
+        with_time = values.str.strip().str.extract(f"^{_ISO_WITH_TIME}$", expand=False)
+        parsed = parsed.fillna(pd.to_datetime(with_time, format="ISO8601", errors="coerce"))
+    return parsed
 
 
 def _parse_dates_loose(values: pd.Series) -> pd.Series:
-    return pd.to_datetime(values, format="mixed", errors="coerce")
+    """Dates in any format. A time with no date ('07:44') is not a date."""
+    text = values.str.strip().str.replace(rf"(\d:\d{{2}}\S*){_OFFSET}$", r"\1", regex=True)
+    text = text.where(~text.str.fullmatch(_TIME))
+    return pd.to_datetime(text, format="mixed", errors="coerce")
 
 
 # --------------------------------------------------------------------------
@@ -303,7 +322,8 @@ def check_numeric_range(state: AuditState, column: str, min_value: float | None 
 def check_date_values(state: AuditState, column: str, expected_format: str = "%Y-%m-%d",
                       min_date: str | None = None, max_date: str | None = None) -> dict:
     """Check that dates use one consistent format and fall in a sensible
-    window. max_date defaults to the reference date (no future dates)."""
+    window. max_date defaults to the reference date (no future dates).
+    Whole days are compared, so any time on the last day is still allowed."""
     df = state.df
     _require_column(df, column)
     present = _present(df, column)
@@ -320,7 +340,8 @@ def check_date_values(state: AuditState, column: str, expected_format: str = "%Y
     hi = pd.Timestamp(max_date) if max_date else state.reference_date
     lo = pd.Timestamp(min_date) if min_date else None
     ok = parsed.dropna()
-    outside = ok[(ok > hi) | ((ok < lo) if lo is not None else False)]
+    day = ok.dt.normalize()
+    outside = ok[(day > hi) | ((day < lo) if lo is not None else False)]
     if len(outside):
         findings.append(state.add_finding(
             "check_date_values", "date_out_of_range", column,
@@ -333,12 +354,17 @@ def check_date_values(state: AuditState, column: str, expected_format: str = "%Y
 def check_date_order(state: AuditState, start_column: str, end_column: str,
                      expected_format: str = "%Y-%m-%d") -> dict:
     """Flag rows where the end date is before the start date
-    (e.g. picked up before it arrived). Unparseable dates are skipped."""
+    (e.g. picked up before it arrived). Unparseable dates are skipped.
+    Times only count when both dates have one; otherwise the days are compared."""
     df = state.df
     _require_column(df, start_column)
     _require_column(df, end_column)
-    start = _parse_dates_strict(_as_text(df[start_column]), expected_format)
-    end = _parse_dates_strict(_as_text(df[end_column]), expected_format)
+    start_text, end_text = _as_text(df[start_column]), _as_text(df[end_column])
+    start = _parse_dates_strict(start_text, expected_format)
+    end = _parse_dates_strict(end_text, expected_format)
+    both_timed = _has_time(start_text) & _has_time(end_text)
+    start = start.where(both_timed, start.dt.normalize())
+    end = end.where(both_timed, end.dt.normalize())
     mask = start.notna() & end.notna() & (end < start)
     findings = []
     if mask.any():

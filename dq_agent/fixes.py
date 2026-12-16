@@ -7,7 +7,7 @@ never modified; a new one is returned.
 Fix policy by issue category:
   duplicate_row     keep the first copy, drop the rest
   category_variant  rename to the standard label
-  date_format       convert to YYYY-MM-DD (drop the row if it can't be read, or if
+  date_format       convert to YYYY-MM-DD, keeping any time (drop the row if it can't be read, or if
                     day and month could be swapped and nothing in the column says which)
   invalid_format    numbers typed with units/commas ('3,504 lbs') -> 3504;
                     anything else is dropped
@@ -22,7 +22,7 @@ from collections import Counter
 
 import pandas as pd
 
-from .tools import _is_missing, _present, category_variant_map
+from .tools import _OFFSET, _TIME, _is_missing, _present, category_variant_map
 
 
 def _numeric_column(df: pd.DataFrame, column: str) -> bool:
@@ -31,6 +31,13 @@ def _numeric_column(df: pd.DataFrame, column: str) -> bool:
 
 
 _NUMERIC_DATE = re.compile(r"(\d{1,2})([/.\-])(\d{1,2})\2(\d{4}|\d{2})")
+_DATE_THEN_TIME = re.compile(rf"(.*?\d)(?:,?\s+|T)({_TIME})({_OFFSET})?")
+
+
+def _split_time(text: str) -> tuple[str, str, str]:
+    """'3/25/2026 4:05 PM' -> ('3/25/2026', '4:05 PM', ''). The last part is a time zone."""
+    m = _DATE_THEN_TIME.fullmatch(text.strip())
+    return (m[1], m[2], (m[3] or "").strip()) if m else (text.strip(), "", "")
 
 
 def _day_first_by_separator(values: pd.Series) -> dict[str, bool]:
@@ -39,7 +46,7 @@ def _day_first_by_separator(values: pd.Series) -> dict[str, bool]:
     Separators with no evidence, or conflicting evidence, are left out."""
     seen: dict[str, set[bool]] = {}
     for v in values:
-        m = _NUMERIC_DATE.fullmatch(v.strip())
+        m = _NUMERIC_DATE.fullmatch(_split_time(v)[0])
         if m and (int(m[1]) > 12) != (int(m[3]) > 12):
             seen.setdefault(m[2], set()).add(int(m[1]) > 12)
     return {sep: kinds.pop() for sep, kinds in seen.items() if len(kinds) == 1}
@@ -47,6 +54,8 @@ def _day_first_by_separator(values: pd.Series) -> dict[str, bool]:
 
 def _read_date(text: str, day_first: dict[str, bool]) -> pd.Timestamp:
     """The date, or NaT when it can't be read with certainty. Never guesses."""
+    if re.fullmatch(_TIME, text.strip()):  # a time alone: pandas would fill in today's date
+        return pd.NaT
     m = _NUMERIC_DATE.fullmatch(text.strip())
     if not m:
         return pd.to_datetime(text, format="mixed", errors="coerce")
@@ -63,6 +72,21 @@ def _read_date(text: str, day_first: dict[str, bool]) -> pd.Timestamp:
         return pd.NaT
     day, month = (a, b) if is_day_first else (b, a)
     return pd.to_datetime(f"{year}-{month:02d}-{day:02d}", format="%Y-%m-%d", errors="coerce")
+
+
+def _standard_date(text: str, day_first: dict[str, bool]) -> str | None:
+    """The date as YYYY-MM-DD, followed by its time if it had one. None if unreadable."""
+    date_part, time_part, offset = _split_time(text)
+    date = _read_date(date_part, day_first)
+    if pd.isna(date):
+        return None
+    result = date.strftime("%Y-%m-%d")
+    if time_part:
+        time = pd.to_datetime(f"2000-01-01 {time_part}", format="mixed", errors="coerce")
+        if pd.isna(time):
+            return None
+        result += f" {time.time().isoformat()}{offset}"
+    return result
 
 
 def apply_fixes(df: pd.DataFrame, issues: list[dict],
@@ -93,12 +117,12 @@ def apply_fixes(df: pd.DataFrame, issues: list[dict],
         elif cat == "date_format" and col in out.columns:
             day_first = _day_first_by_separator(_present(df, col))
             for r in rows:
-                d = _read_date(str(out.at[r, col]), day_first)
-                if pd.isna(d):
+                d = _standard_date(str(out.at[r, col]), day_first)
+                if d is None:
                     exclude.add(r)
                     log["rows excluded"] += 1
                 else:
-                    out.at[r, col] = d.strftime("%Y-%m-%d")
+                    out.at[r, col] = d
                     log["dates reformatted"] += 1
 
         elif cat == "invalid_format" and col in out.columns and _numeric_column(df, col):
