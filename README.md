@@ -1,5 +1,7 @@
 # Data Quality Agent
 
+**[Try the live demo](https://data-quality-agent-dmuhxzrappjacjxjfjltubv.streamlit.app/)** in your browser, with nothing to install.
+
 An AI agent that audits a dataset for quality problems such as missing values, duplicates, impossible numbers, bad dates, and misspelled categories. A person reviews every finding, says which rows are actually fine, approves the fixes, and downloads a cleaned copy.
 
 Instead of running a fixed list of checks, the agent **decides which checks fit each column, runs them through real Python code, investigates anything suspicious, and judges which findings are actual problems**. A rule-based script runs on the same data for comparison, and both are graded against planted errors with known answers.
@@ -12,7 +14,9 @@ Instead of running a fixed list of checks, the agent **decides which checks fit 
 
 ## Try it
 
-You need Python 3.12 or newer. No API key is needed for the demo data or the rule-based script.
+**In your browser:** open the [live demo](https://data-quality-agent-dmuhxzrappjacjxjfjltubv.streamlit.app/), pick a demo dataset, and click **Run audit**. It uses the rule-based script, because every AI agent run costs money. If nobody has visited for a while, the app goes to sleep and takes a minute to wake up.
+
+**On your own computer**, where you can also use the AI agent with your own API key: you need Python 3.12 or newer. The demo data and the rule-based script work without a key.
 
 ```bash
 git clone https://github.com/AleClav1214/data-quality-agent.git
