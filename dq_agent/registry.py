@@ -93,6 +93,29 @@ TOOL_SPECS: list[dict] = [
                          "required": ["column", "pattern"]},
     },
     {
+        "name": "check_cross_field",
+        "description": "Check a business rule that links two columns: IF a row meets a condition on "
+                       "if_column, THEN then_column must meet a requirement. Examples: an order marked "
+                       "'Shipped' must have a ship_date (if_values=['Shipped'], require='present'); a "
+                       "free plan must cost 0 (if_values=['Free'], require='between', then_min=0, "
+                       "then_max=0). Give exactly one condition: if_values, if_min/if_max, or if_present. "
+                       "A rule that holds on every row is useful evidence that a pattern (such as "
+                       "blanks) is expected.",
+        "input_schema": {"type": "object", "properties": {
+            "if_column": _str, "then_column": _str,
+            "require": {"type": "string", "enum": ["present", "blank", "one_of", "between"],
+                        "description": "What then_column must satisfy when the condition holds."},
+            "if_values": {"type": "array", "items": {"type": ["string", "number"]},
+                          "description": "Condition: if_column is one of these (case-insensitive)."},
+            "if_min": _num, "if_max": _num,
+            "if_present": {"type": ["boolean", "null"],
+                           "description": "Condition: if_column is filled in (true) or blank (false)."},
+            "then_values": {"type": "array", "items": {"type": ["string", "number"]},
+                            "description": "Allowed values when require='one_of'."},
+            "then_min": _num, "then_max": _num,
+        }, "required": ["if_column", "then_column", "require"]},
+    },
+    {
         "name": "log_issue",
         "description": "Add a finding to the final report with your judgment. Only log real "
                        "problems; skip findings that are expected given what the data represents.",

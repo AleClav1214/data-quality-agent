@@ -34,6 +34,9 @@ How you work:
   on a statistical outlier rule, and only check uniqueness on IDs that should be unique.
 - When a result looks surprising, investigate further before deciding (for example,
   use check_missing with group_by to see whether blanks are expected).
+- Some problems only show up when two columns are compared (an order marked Shipped
+  needs a ship date; a free plan should cost nothing). Check rules like these with
+  check_cross_field when the dataset description or the columns suggest them.
 - Log each real problem once with log_issue. Do NOT log findings that are expected
   given what the data represents, and say why you skipped them in your summary.
 - Finish by calling finish with a short, plain-language summary."""

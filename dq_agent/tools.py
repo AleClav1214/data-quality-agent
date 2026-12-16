@@ -424,6 +424,114 @@ def check_pattern(state: AuditState, column: str, pattern: str) -> dict:
     return _result(state, "check_pattern", column, findings, pattern_used=regex)
 
 
+# What a broken cross-field rule says about the 'then' value, as a category
+# the rest of the pipeline already understands.
+CROSS_FIELD_CATEGORY = {"present": "missing", "between": "out_of_range",
+                        "blank": "inconsistent", "one_of": "inconsistent"}
+
+
+def _numbers(series: pd.Series) -> pd.Series:
+    return pd.to_numeric(_as_text(series).str.strip(), errors="coerce")
+
+
+def _folded(series: pd.Series) -> pd.Series:
+    return _as_text(series).str.strip().str.casefold()
+
+
+def _range_text(lo, hi) -> str:
+    if lo is not None and hi is not None:
+        return f"between {lo:g} and {hi:g}"
+    return f"at least {lo:g}" if lo is not None else f"at most {hi:g}"
+
+
+def check_cross_field(state: AuditState, if_column: str, then_column: str, require: str,
+                      if_values: list | None = None, if_min: float | None = None,
+                      if_max: float | None = None, if_present: bool | None = None,
+                      then_values: list | None = None, then_min: float | None = None,
+                      then_max: float | None = None) -> dict:
+    """Check a rule that links two columns: IF a row meets a condition on
+    if_column, THEN then_column must meet a requirement.
+
+    Condition (give exactly one kind):
+      if_values=[...]        if_column is one of these values (trimmed, case-insensitive)
+      if_min / if_max        if_column is a number in [if_min, if_max]
+      if_present=true/false  if_column is filled in / blank
+    Requirement on then_column (require=...):
+      'present'  must be filled in                     -> category 'missing'
+      'blank'    must be blank                         -> category 'inconsistent'
+      'one_of'   must be one of then_values            -> category 'inconsistent'
+      'between'  must be a number in [then_min, then_max] -> category 'out_of_range'
+
+    For 'one_of' and 'between', blank then-values are skipped (check_missing
+    covers them), and so are non-numbers for 'between' (check_numeric_range
+    reports those). The counts of rows checked and skipped are returned so
+    a rule that holds everywhere is evidence too, not just silence."""
+    df = state.df
+    _require_column(df, if_column)
+    _require_column(df, then_column)
+    kinds = [k for k, given in (("values", if_values is not None),
+                                ("range", if_min is not None or if_max is not None),
+                                ("presence", if_present is not None)) if given]
+    if len(kinds) != 1:
+        raise ValueError("Give exactly one condition: if_values, if_min/if_max, or if_present.")
+    if require not in CROSS_FIELD_CATEGORY:
+        raise ValueError(f"require must be one of {list(CROSS_FIELD_CATEGORY)}")
+    if require == "one_of" and not then_values:
+        raise ValueError("require='one_of' needs then_values.")
+    if require == "between" and then_min is None and then_max is None:
+        raise ValueError("require='between' needs then_min and/or then_max.")
+
+    # 1) Which rows does the rule apply to?
+    if kinds == ["values"]:
+        wanted = {str(v).strip().casefold() for v in if_values}
+        applies = _folded(df[if_column]).isin(wanted)
+        condition = f"{if_column} is one of {list(if_values)}"
+    elif kinds == ["range"]:
+        x = _numbers(df[if_column])
+        lo = -np.inf if if_min is None else float(if_min)
+        hi = np.inf if if_max is None else float(if_max)
+        applies = x.notna() & (x >= lo) & (x <= hi)
+        condition = f"{if_column} is {_range_text(if_min, if_max)}"
+    else:
+        applies = ~_is_missing(df[if_column]) if if_present else _is_missing(df[if_column])
+        condition = f"{if_column} is {'filled in' if if_present else 'blank'}"
+
+    # 2) Of those, which break the requirement? Rows we can't judge are skipped.
+    blank = _is_missing(df[then_column])
+    checkable = applies.copy()
+    if require == "present":
+        broken = applies & blank
+        requirement = f"{then_column} must be filled in"
+    elif require == "blank":
+        broken = applies & ~blank
+        requirement = f"{then_column} must be blank"
+    elif require == "one_of":
+        checkable = applies & ~blank
+        allowed = {str(v).strip().casefold() for v in then_values}
+        broken = checkable & ~_folded(df[then_column]).isin(allowed)
+        requirement = f"{then_column} must be one of {list(then_values)}"
+    else:
+        y = _numbers(df[then_column])
+        checkable = applies & y.notna()
+        lo = -np.inf if then_min is None else float(then_min)
+        hi = np.inf if then_max is None else float(then_max)
+        broken = checkable & ((y < lo) | (y > hi))
+        requirement = f"{then_column} must be {_range_text(then_min, then_max)}"
+
+    rule = f"IF {condition} THEN {requirement}"
+    findings = []
+    if broken.any():
+        examples = [f"{if_column}={df.at[i, if_column]!r}, {then_column}={df.at[i, then_column]!r}"
+                    for i in df.index[broken][:MAX_EXAMPLES]]
+        findings.append(state.add_finding(
+            "check_cross_field", CROSS_FIELD_CATEGORY[require], then_column,
+            f"{int(broken.sum())} of {int(checkable.sum())} rows break the rule: {rule}",
+            df.index[broken], examples))
+    return _result(state, "check_cross_field", [if_column, then_column], findings, rule=rule,
+                   rows_meeting_condition=int(applies.sum()), rows_checked_against_rule=int(checkable.sum()),
+                   rows_skipped=int((applies & ~checkable).sum()))
+
+
 # --------------------------------------------------------------------------
 # Reporting tools (the agent's judgment is recorded here)
 # --------------------------------------------------------------------------

@@ -41,7 +41,7 @@ Instead of running a fixed list of checks, the agent **decides which checks fit 
 
 ### Agent concepts this project uses
 
-1. **Tools (function calling).** `dq_agent/registry.py` describes 11 tools to the model as JSON schemas. The model requests a tool by name, the code runs it in `dq_agent/tools.py`, and the result goes back to the model.
+1. **Tools (function calling).** `dq_agent/registry.py` describes 12 tools to the model as JSON schemas. The model requests a tool by name, the code runs it in `dq_agent/tools.py`, and the result goes back to the model. One of them, `check_cross_field`, checks business rules that link two columns ("IF status is Shipped THEN ship_date is required"). The model chooses the rule, and code counts the rows that break it. A rule that holds on every row is evidence too. For example, it can show that every blank pickup date belongs to a package that hasn't been picked up.
 2. **The agent loop.** `dq_agent/agent.py` repeats plan → call tool → read result until the model calls `finish`.
 3. **State and memory.** `AuditState` stores every finding, logged issue, and tool call. Findings get IDs like `F003`, so the model can refer to rows without restating them.
 4. **Context management.** Tool results show counts and at most 5 examples, never the whole table. Cost therefore barely depends on dataset size.
@@ -159,7 +159,7 @@ dq_agent/
   regression.py slope fit and slope error, shared by the chart and the summary
   compare.py    agent vs. script vs. reference points, computed fresh each run
 scripts/        run_all · make_dataset · run_audit · evaluate · regression_demo · cleaning_chart
-tests/          35 tests, including an end-to-end loop test with a fake API client
+tests/          48 tests, including an end-to-end loop test with a fake API client
 data/source/    original Auto MPG file
 ```
 
@@ -177,4 +177,3 @@ data/source/    original Auto MPG file
 
 - Streamlit web page to upload a CSV, review issues, tick "approve," and download the cleaned file
 - Run the agent several times and report how consistent its choices are
-- Cross-field rules, e.g. "status is Picked Up ⇒ pickup_date is required" or "4-cylinder cars rarely weigh 4,500 lbs"
