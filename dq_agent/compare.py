@@ -43,10 +43,12 @@ REPORTED = {
     ("mpg", "floor"): {"slope_error_pct": 1.0},
 }
 
-# USD per million tokens (input, output), first-party API list prices as of 2026-10.
+# USD per million tokens: new input, input saved for reuse, reused input, output.
+# List prices as of 2026-12 (platform.claude.com/docs/en/about-claude/pricing).
 # Used only to estimate what a run cost; check your console for the real bill.
-PRICE_PER_MTOK = {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.00, 10.00),
-                  "claude-opus-5-5": (4.00, 20.00)}
+PRICE_PER_MTOK = {"claude-haiku-5-5": (0.10, 0.125, 0.01, 0.50), "claude-sonnet-5-5": (2.00, 2.50, 0.10, 10.00),
+                  "claude-opus-5-5": (4.00, 5.00, 0.20, 20.00)}
+HAIKU_LONG_PROMPT = 100_000  # tokens; a longer request costs 5 times as much on claude-haiku-5-5
 
 DATASETS = ("mpg", "package_log")
 RANGES_LABEL = "Script + described ranges"
@@ -93,10 +95,11 @@ def projection_issues(messy: pd.DataFrame, baseline_issues: list[dict]) -> list[
 def estimated_cost(model: str, usage: dict) -> float | None:
     if model not in PRICE_PER_MTOK or not usage:
         return None
-    p_in, p_out = PRICE_PER_MTOK[model]
-    tokens_in = sum(usage.get(k, 0) for k in
-                    ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
-    return (tokens_in * p_in + usage.get("output_tokens", 0) * p_out) / 1e6
+    kinds = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
+    cost = sum(usage.get(k, 0) * price for k, price in zip(kinds, PRICE_PER_MTOK[model])) / 1e6
+    if model == "claude-haiku-5-5" and usage.get("largest_prompt_tokens", 0) > HAIKU_LONG_PROMPT:
+        cost *= 5  # at most this: only the requests over the limit cost more
+    return cost
 
 
 def _row(dataset: str, auditor: str, run: dict | None, truth: pd.DataFrame, **extra) -> dict:
@@ -244,8 +247,10 @@ def format_summary(summary: dict, header: str = "") -> str:
     for r in agents:
         u = r["usage"]
         cost = r["estimated_cost_usd"]
+        tokens_in = sum(u.get(k, 0) for k in
+                        ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
         out.append(f"Agent on {r['dataset']}: model {r['model']}, {u.get('api_calls', 0)} API calls, "
-                   f"{r['tool_calls']} tool calls, {u.get('input_tokens', 0):,} input + "
+                   f"{r['tool_calls']} tool calls, {tokens_in:,} input + "
                    f"{u.get('output_tokens', 0):,} output tokens"
                    + (f", about ${cost:.3f}" if cost is not None else "") + f"; stop: {r['stop_reason']}")
     if agents:

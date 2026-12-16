@@ -88,3 +88,51 @@ def test_step_limit_stops_runaway_loop():
     messy, _, _ = generate(600, seed=2)
     state = run_agent(messy, client=Looper(), max_steps=3, verbose=False)
     assert not state.done and "step limit" in state.stop_reason
+
+
+class ScriptedClient:
+    """Returns the given replies in order and remembers the messages it was sent."""
+
+    def __init__(self, *replies):
+        self.replies, self.sent = list(replies), []
+        self.messages = SimpleNamespace(create=self.create)
+
+    def create(self, *, messages, **kwargs):
+        self.sent.append(list(messages))
+        return self.replies.pop(0)
+
+
+def test_a_cut_off_reply_is_not_acted_on():
+    messy, _, _ = generate(600, seed=1)
+    client = ScriptedClient(_response([_tool("check_duplicates", {}, 1)], stop="max_tokens"),
+                            _response([_tool("finish", {"summary": "Done."}, 2)]))
+    state = run_agent(messy, client=client, reference_date=REFERENCE_DATE, verbose=False)
+    assert "check_duplicates" not in [t["tool"] for t in state.tool_log]
+    answer = client.sent[1][-1]["content"][0]
+    assert answer["is_error"] and "cut off" in answer["content"]
+    assert state.done
+
+
+def test_a_reply_cut_off_before_any_request_is_reported():
+    messy, _, _ = generate(600, seed=1)
+    state = run_agent(messy, client=ScriptedClient(_response([], stop="max_tokens")), verbose=False)
+    assert not state.done and "cut off" in state.stop_reason
+
+
+def test_a_refusal_stops_the_audit_without_running_anything():
+    messy, _, _ = generate(600, seed=1)
+    client = ScriptedClient(_response([_tool("check_duplicates", {}, 1)], stop="refusal"))
+    state = run_agent(messy, client=client, verbose=False)
+    assert not state.tool_log and not state.done and "declined" in state.stop_reason
+
+
+def test_reasoning_is_shown_and_passed_back_unchanged():
+    messy, _, _ = generate(600, seed=1)
+    block = {"type": "thinking", "thinking": "IDs should be unique.", "signature": "abc"}
+    thinking = SimpleNamespace(type="thinking", model_dump=lambda: dict(block))
+    client = ScriptedClient(_response([thinking, _tool("profile_dataset", {}, 1)]),
+                            _response([_tool("finish", {"summary": "Done."}, 2)]))
+    lines = []
+    run_agent(messy, client=client, log=lines.append)
+    assert client.sent[1][1]["content"][0] == block
+    assert any("IDs should be unique." in line for line in lines)

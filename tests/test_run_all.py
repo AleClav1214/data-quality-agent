@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
+import pytest
 
 from dq_agent.agent import BUILTIN_MODEL, run_agent
 from dq_agent.baseline import run_baseline
@@ -118,7 +119,7 @@ def test_agent_records_model_and_token_usage(tmp_path):
         messages = SimpleNamespace(create=lambda **k: SimpleNamespace(content=next(calls), usage=usage))
 
     state = run_agent(load_csv(ROOT / "data/mpg_messy.csv"), client=Client(), model="m-test", verbose=False)
-    assert state.usage == {"api_calls": 2, "input_tokens": 200, "output_tokens": 40,
+    assert state.usage == {"api_calls": 2, "largest_prompt_tokens": 100, "input_tokens": 200, "output_tokens": 40,
                            "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
     run = json.loads((save_outputs(state, tmp_path, "mpg_messy", "agent") / "run.json").read_text())
     assert run["model"] == "m-test" and run["usage"]["api_calls"] == 2
@@ -161,3 +162,14 @@ def test_full_run_with_faked_agent_steps(tmp_path, monkeypatch):
     assert agent["model"] == "claude-haiku-5-5"
     assert round(agent["slope_error_pct"], 1) == 2.5 and agent["kg_caught"] == 4
     assert SECRET not in (out / "summary.md").read_text(encoding="utf-8")
+
+
+def test_estimated_cost_uses_the_lower_price_for_reused_text():
+    from dq_agent.compare import estimated_cost
+
+    usage = {"input_tokens": 1_000_000, "cache_creation_input_tokens": 1_000_000,
+             "cache_read_input_tokens": 1_000_000, "output_tokens": 1_000_000}
+    assert estimated_cost("claude-haiku-5-5", usage) == pytest.approx(0.735)
+    assert estimated_cost("claude-sonnet-5-5", usage) == pytest.approx(14.60)
+    assert estimated_cost("claude-haiku-5-5", {**usage, "largest_prompt_tokens": 100_001}) == pytest.approx(3.675)
+    assert estimated_cost("unknown-model", usage) is None

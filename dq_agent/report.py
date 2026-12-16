@@ -204,4 +204,7 @@ def save_outputs(state: AuditState, out_dir: str | Path, title: str, mode: str) 
         "tool_log": state.tool_log,
     }
     (out / "run.json").write_text(json.dumps(run, indent=2, default=str), encoding="utf-8")
+    transcript = getattr(state, "transcript", None)
+    if transcript:  # the agent's full conversation, to see why it made each choice
+        (out / "transcript.json").write_text(json.dumps(transcript, indent=2, default=str), encoding="utf-8")
     return out

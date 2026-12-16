@@ -20,6 +20,7 @@ from .tools import AuditState
 
 BUILTIN_MODEL = "claude-sonnet-5-5"  # used for the final runs we report
 DEFAULT_MODEL = os.environ.get("DQ_AGENT_MODEL", BUILTIN_MODEL)
+MAX_REPLY_TOKENS = 16000  # a limit for one reply, including its reasoning
 USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 
 SYSTEM_PROMPT = """You are a careful data quality auditor working for a consulting team.
@@ -65,7 +66,7 @@ def run_agent(df: pd.DataFrame, *, dataset_description: str = "", client=None,
     `reviewer_notes` is a person's feedback on earlier audits of this kind of
     file; evaluation runs leave it empty."""
     state = AuditState(df=df, model=model)
-    state.usage = {"api_calls": 0, **{k: 0 for k in USAGE_FIELDS}}
+    state.usage = {"api_calls": 0, "largest_prompt_tokens": 0, **{k: 0 for k in USAGE_FIELDS}}
     if reference_date:
         state.reference_date = pd.Timestamp(reference_date)
 
@@ -87,29 +88,43 @@ def run_agent(df: pd.DataFrame, *, dataset_description: str = "", client=None,
 
     for step in range(1, max_steps + 1):
         response = client.messages.create(
-            model=model, max_tokens=4096, system=SYSTEM_PROMPT,
+            model=model, max_tokens=MAX_REPLY_TOKENS, system=SYSTEM_PROMPT,
             tools=TOOL_SPECS, messages=messages,
+            thinking={"type": "adaptive", "display": "summarized"},  # a readable summary of its reasoning
+            cache_control={"type": "ephemeral"},  # text repeated from the last step is billed at a lower rate
         )
         state.usage["api_calls"] += 1
         usage = getattr(response, "usage", None)  # token counts as billed (the fake test client has none)
         for k in USAGE_FIELDS:
             state.usage[k] += getattr(usage, k, None) or 0
+        prompt = sum(getattr(usage, k, None) or 0 for k in USAGE_FIELDS if k != "output_tokens")
+        state.usage["largest_prompt_tokens"] = max(state.usage["largest_prompt_tokens"], prompt)
         content = [_block_to_dict(b) for b in response.content]
         messages.append({"role": "assistant", "content": content})
 
         if verbose:
             for b in content:
-                if b["type"] == "text" and b["text"].strip():
-                    log(f"[step {step}] thinking: {b['text'].strip()[:300]}")
+                said = (b.get("text") or b.get("thinking") or "").strip() if b["type"] in ("text", "thinking") else ""
+                if said:
+                    log(f"[step {step}] thinking: {said[:300]}")
 
+        ended = getattr(response, "stop_reason", None)
+        if ended == "refusal":  # anything it asked for before declining is not run
+            state.stop_reason = "model declined to continue"
+            break
         tool_calls = [b for b in content if b["type"] == "tool_use"]
         if not tool_calls:
+            if ended == "max_tokens":
+                state.stop_reason = "model's reply was too long and got cut off"
             state.stop_reason = state.stop_reason or "model stopped without calling finish"
             break
 
         results = []
         for call in tool_calls:
-            result = dispatch(state, call["name"], call["input"])
+            if ended == "max_tokens":  # the request may be incomplete, so don't act on it
+                result = {"error": "Your reply was cut off, so this was not run. Ask again with fewer calls at once."}
+            else:
+                result = dispatch(state, call["name"], call["input"])
             if verbose:
                 found = [f["finding_id"] for f in result.get("findings", [])]
                 status = result.get("error") or (f"findings {found}" if found else
