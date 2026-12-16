@@ -230,7 +230,7 @@ dq_agent/
   config.py     API key, model and privacy settings, shared by the app and run_all
   compare.py    agent vs. script vs. reference points, computed fresh each run
 scripts/        run_all · make_dataset · run_audit · evaluate · regression_demo · cleaning_chart
-tests/          111 tests, including an end-to-end loop test with a fake API client
+tests/          129 tests, including an end-to-end loop test with a fake API client
 data/source/    original Auto MPG file
 ```
 

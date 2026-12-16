@@ -104,3 +104,21 @@ def test_log_issue_rows_come_from_code_not_model(state):
     assert state.issues[0]["rows"] == [1]
     with pytest.raises(ValueError):
         tools.log_issue(state, "F999", "high", "why", "fix")
+
+
+@pytest.mark.parametrize("standard, rare", [
+    ("2 years", "8 years"), ("4 dr sedan", "2 dr sedan"), ("1.5 kg", "15 kg"), ("Room 10", "Room 100"),
+    ("Zone", "Zone 2"), ("O+", "O-"), ("A", "A-"), ("C", "C#"), ("<5 miles", ">5 miles"), ("-5", "5"),
+])
+def test_labels_with_different_numbers_or_signs_are_not_misspellings(standard, rare):
+    values = pd.Series([standard] * 97 + [rare] * 2)
+    assert tools.category_variant_map(values)[0] == {}
+
+
+@pytest.mark.parametrize("standard, typo", [
+    ("Amazon", "Amazn"), ("Amazon", "Amaz0n"), ("FedEx", "Fed-Ex"), ("UPS", "U.P.S."),
+    ("2 years", "2 Years"), ("2 years", "2 yeers"), ("Zone-1", "zone 1"), ("1,500 lbs", "1500 lbs"),
+])
+def test_real_misspellings_are_still_matched(standard, typo):
+    values = pd.Series([standard] * 97 + [typo] * 2)
+    assert tools.category_variant_map(values)[0] == {typo: standard}

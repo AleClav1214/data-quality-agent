@@ -381,8 +381,20 @@ def _norm(value: str) -> str:
     return re.sub(r"[^a-z0-9]", "", value.lower())
 
 
+# Numbers, comparison signs, a minus sign, and a +, - or # at the end ('O-', 'C#').
+_MEANINGFUL = re.compile(r"\d+(?:,\d{3})*|[<>=≤≥+]|(?<!\w)-(?=\d)|(?<=\w)[-#]$")
+
+
+def _meaningful_marks(value: str) -> list[str]:
+    """The parts of a label that change what it means. '8 years' is not a
+    misspelling of '2 years', and 'O-' is not a misspelling of 'O+'."""
+    value = re.sub(r"(?<=[A-Za-z])0(?=[A-Za-z])", "o", value.strip())  # 'Amaz0n' is a typo, not a number
+    return [m.replace(",", "") for m in _MEANINGFUL.findall(value)]
+
+
 def category_variant_map(present: pd.Series, similarity: float = 0.8) -> tuple[dict, list]:
-    """Map each non-standard spelling to its standard label.
+    """Map each non-standard spelling to its standard label. Labels with different
+    numbers or signs are never matched (see _meaningful_marks).
     Returns (variant -> standard, list of standard labels)."""
     counts = present.value_counts()
     threshold = max(3, 0.02 * len(present))
@@ -390,9 +402,10 @@ def category_variant_map(present: pd.Series, similarity: float = 0.8) -> tuple[d
     variant_map = {}
     # 1) Same letters, different case/spacing/punctuation ('UPS' vs 'ups' vs 'U.P.S.'):
     #    the most common spelling in the group is the standard one.
-    groups: dict[str, list[str]] = {}
+    marks = {value: _meaningful_marks(value) for value in counts.index}
+    groups: dict[tuple, list[str]] = {}
     for value in counts.index:  # value_counts is sorted most common first
-        groups.setdefault(_norm(value), []).append(value)
+        groups.setdefault((_norm(value), *marks[value]), []).append(value)
     for spellings in groups.values():
         for v in spellings[1:]:
             variant_map[v] = spellings[0]
@@ -404,6 +417,8 @@ def category_variant_map(present: pd.Series, similarity: float = 0.8) -> tuple[d
             continue
         best, best_score = None, 0.0
         for s in standard:
+            if marks[value] != marks[s]:
+                continue
             score = 1.0 if _norm(value) == _norm(s) else \
                 difflib.SequenceMatcher(None, _norm(value), _norm(s)).ratio()
             if score > best_score:
