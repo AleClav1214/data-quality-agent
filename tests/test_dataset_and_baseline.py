@@ -1,8 +1,18 @@
-import pandas as pd
+from pathlib import Path
 
+import pandas as pd
+import pytest
+
+from dq_agent import dataset, mpg_data
 from dq_agent.baseline import run_baseline
 from dq_agent.dataset import INJECTIONS, REFERENCE_DATE, generate
 from dq_agent.evaluate import score
+from dq_agent.fixes import numeric_pairs
+from dq_agent.regression import cleaned_fit, fit
+from dq_agent.review import numeric_columns, suggest_limits
+from dq_agent.tools import load_csv
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_generation_is_reproducible():
@@ -30,3 +40,18 @@ def test_baseline_has_high_recall_but_false_alarms():
     assert card.loc["missing", "false_alarms"] > 50   # flags expected blank pickup dates
     assert card.loc["out_of_range", "recall"] < 1.0   # IQR rule misses negative weights
     assert state.data_unchanged()
+
+
+@pytest.mark.parametrize("name, module, reference_date, caught, false_alarms", [
+    ("mpg", mpg_data, None, 70, 0), ("package_log", dataset, REFERENCE_DATE, 240, 192)])
+def test_script_with_ranges_from_the_description_matches_readme(name, module, reference_date, caught, false_alarms):
+    df = load_csv(ROOT / f"data/{name}_messy.csv")
+    truth = pd.read_csv(ROOT / f"data/{name}_ground_truth.csv")
+    limits = suggest_limits(module.DESCRIPTION, numeric_columns(df))
+    issues = run_baseline(df, reference_date, limits).issues
+    found = {(r, i["category"]) for i in issues for r in i["rows"]}
+    real = set(zip(truth["row_index"], truth["category"]))
+    assert (len(found & real), len(found - real)) == (caught, false_alarms)
+    if name == "mpg":
+        true_slope = fit(numeric_pairs(load_csv(ROOT / "data/mpg_clean.csv"), "weight", "mpg"))["slope"]
+        assert round(cleaned_fit(df, issues, true_slope)["slope_error_pct"], 1) == 2.5

@@ -93,6 +93,15 @@ Where the script falls short:
 - **Auto MPG:** it misses all 6 kilogram weights, because its outlier rule only flags values far from the rest. Adding a weight rule of 1,500–6,000 lbs, which is the kind of domain knowledge the agent is told to use, catches 4 of them and cuts the slope error from 4.5% to 2.5%. Two kilogram entries (1,601 and 1,794) look like real light cars and slip past both.
 - **Package log:** it flags 192 blank pickup dates that are expected, and its outlier rule misses 13 of 20 impossible weights.
 
+**What if a person gives the script the same ranges?** The script above gets no domain knowledge. The review app can give it the ranges stated in each dataset's description (for example, 0.1 to 150 lbs):
+
+| Dataset | Script with ranges: caught | False alarms | Regression slope error |
+| --- | ---: | ---: | ---: |
+| Auto MPG | 70 / 72 | 0 | 2.5% |
+| Package log | 240 / 240 | 192 | — |
+
+So sensible ranges alone explain the step from 4.5% to 2.5%, and the agent should not get credit for that by itself. What is left for the agent to prove is that it works out the rules without being handed them, and that it recognizes the 192 blank pickup dates as normal. This is also a best case for the script, because the same people wrote the descriptions and planted the errors.
+
 Fill in the agent rows with your own run, and only report numbers you actually got.
 
 ## Quick start
@@ -153,6 +162,9 @@ streamlit run app.py
 
 Upload a CSV or pick a demo dataset, run the script or the agent, look at the affected rows, tick the fixes you accept, and download the cleaned copy, a record of every decision, and a report that opens in any browser. The demo data and the script work without an API key.
 
+- **Realistic ranges come from the description.** "Packages weigh between 0.1 and 150 lbs" fills in a small table the person can correct. Without a range, the script falls back on a statistical guess, and the app says so.
+- **Feedback is remembered.** Tick the rows that are fine and say why. The fix skips them, and the next file with the same columns starts with those rows ticked and the reason shown. The agent also receives the reasons as context. Nothing is hidden, and any feedback can be forgotten.
+- **Remembering is not training.** The model doesn't change. Feedback sits in a git-ignored file on this computer, with rows stored as fingerprints rather than contents, so a row that changes gets reviewed again. `run_all.py` never uses it, because corrections from someone who has seen the errors would inflate the scores.
 - **Nothing is approved in advance.** Each issue says what approving it will really do ("Remove 6 rows"), worked out by applying the fix to a copy.
 - **The agent asks first.** Before a run, the app states the maximum number of API calls and that sample values, including a few whole rows, are sent to Anthropic. Don't send data you aren't allowed to share.
 - **The app opens only on your own computer** (`.streamlit/config.toml`), so nobody else on the network can spend your API credit.
@@ -174,10 +186,11 @@ dq_agent/
   evaluate.py   precision / recall scoring
   regression.py slope fit and slope error, shared by the chart and the summary
   review.py     upload reading and plain-language fix descriptions for the app
+  memory.py     reviewer feedback remembered between audits
   config.py     API key check and model setting, shared by the app and run_all
   compare.py    agent vs. script vs. reference points, computed fresh each run
 scripts/        run_all · make_dataset · run_audit · evaluate · regression_demo · cleaning_chart
-tests/          67 tests, including an end-to-end loop test with a fake API client
+tests/          87 tests, including an end-to-end loop test with a fake API client
 data/source/    original Auto MPG file
 ```
 

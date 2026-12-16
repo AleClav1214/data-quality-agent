@@ -32,7 +32,11 @@ DEFAULT_FIX = {
 }
 
 
-def run_baseline(df: pd.DataFrame, reference_date: str | None = None) -> AuditState:
+def run_baseline(df: pd.DataFrame, reference_date: str | None = None,
+                 limits: dict[str, tuple[float | None, float | None]] | None = None) -> AuditState:
+    """`limits` maps a column to its realistic (min, max), set by a person in
+    the app. The evaluation runs without it: that script is the comparison
+    point for "no domain knowledge", so columns use the outlier rule."""
     state = AuditState(df=df)
     if reference_date:
         state.reference_date = pd.Timestamp(reference_date)
@@ -45,7 +49,9 @@ def run_baseline(df: pd.DataFrame, reference_date: str | None = None) -> AuditSt
     for col in profile["columns"]:
         name, kind = col["column"], col["inferred_type"]
         if kind == "numeric":
-            calls.append((tools.check_numeric_range, {"column": name}))  # IQR rule: no domain knowledge
+            lo, hi = (limits or {}).get(name, (None, None))  # none given: IQR rule, no domain knowledge
+            calls.append((tools.check_numeric_range, {"column": name} if lo is None and hi is None else
+                          {"column": name, "min_value": lo, "max_value": hi}))
         elif kind == "date":
             date_cols.append(name)
             calls.append((tools.check_date_values, {"column": name}))

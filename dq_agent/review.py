@@ -6,13 +6,15 @@ can be tested without a browser.
 from __future__ import annotations
 
 import io
+import re
 
 import pandas as pd
 
 from .fixes import apply_fixes
 from .report import excel_row
+from .tools import AuditState, profile_dataset
 
-MAX_PREVIEW_ROWS = 200
+MAX_PREVIEW_ROWS = 1000
 
 # What each entry in apply_fixes' log means to the person approving it.
 EFFECTS = {
@@ -61,8 +63,43 @@ def fix_effect(df: pd.DataFrame, issue: dict) -> str:
     return text[0].upper() + text[1:] + "."
 
 
+def without_rows(issue: dict, fine: list[int]) -> dict:
+    """The issue minus the rows a person marked fine, so its fix skips them."""
+    return {**issue, "rows": [r for r in issue["rows"] if r not in set(fine)]}
+
+
+def numeric_columns(df: pd.DataFrame) -> list[str]:
+    return [c["column"] for c in profile_dataset(AuditState(df=df))["columns"] if c["inferred_type"] == "numeric"]
+
+
+_NUM = r"(-?\d[\d,]*(?:\.\d+)?)"
+_RANGE = re.compile(rf"between {_NUM} and {_NUM}|(?<![\d.,-]){_NUM}\s*(?:-|\u2013|to)\s*{_NUM}(?![\d-])")
+
+
+def suggest_limits(description: str, columns: list[str]) -> dict[str, tuple[float, float]]:
+    """Ranges the description states for a column, such as "weight_lbs ...
+    between 0.1 and 150". Simple text matching, so the app shows the result
+    for the person to confirm or correct before it is used."""
+    if not columns:
+        return {}
+    names = "|".join(re.escape(c) for c in sorted(columns, key=len, reverse=True))
+    out: dict[str, tuple[float, float]] = {}
+    for sentence in re.split(r"\.\s|[;\n]", description):
+        parts = re.split(rf"(?<!\w)({names})(?!\w)", sentence)
+        for column, text in zip(parts[1::2], parts[2::2]):
+            m = _RANGE.search(text)
+            if m and column not in out:
+                lo, hi = (float(g.replace(",", "")) for g in m.groups() if g is not None)
+                if lo < hi:
+                    out[column] = (lo, hi)
+    return out
+
+
 def affected_rows(df: pd.DataFrame, issue: dict) -> pd.DataFrame:
     """The flagged rows, labelled with the row number the person sees in Excel.
-    The number is the index, not a column, so it can't clash with the file's own."""
+    The number is the index, not a column, so it can't clash with the file's own.
+    The flagged column comes first, so the reviewer doesn't have to scroll to it."""
     rows = issue["rows"][:MAX_PREVIEW_ROWS]
-    return df.loc[rows].set_axis(pd.Index([excel_row(r) for r in rows], name="Row in file"))
+    flagged = [c for c in (issue["column"] or "").split(" -> ") if c in df.columns]  # date_order names two
+    order = flagged + [c for c in df.columns if c not in flagged]
+    return df.loc[rows, order].set_axis(pd.Index([excel_row(r) for r in rows], name="Row in file"))

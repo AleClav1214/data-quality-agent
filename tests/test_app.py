@@ -11,19 +11,21 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 import dq_agent.agent
+from dq_agent import dataset, mpg_data
 from dq_agent.baseline import run_baseline
 from dq_agent.report import build_html, issues_csv
-from dq_agent.review import affected_rows, fix_effect, read_upload
+from dq_agent.review import affected_rows, fix_effect, read_upload, suggest_limits
 
 APP = str(Path(__file__).resolve().parents[1] / "app.py")
 SECRET = "sk-ant-test-DO-NOT-SHOW-1234"
 
 
 @pytest.fixture
-def app(monkeypatch):
-    """The page with no usable key. Set to empty (not deleted) so that a real
+def app(monkeypatch, tmp_path):
+    """The page with no usable key and its own empty feedback file. Set to empty (not deleted) so that a real
     .env file in the project can't fill it in during tests."""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    monkeypatch.setenv("DQ_AGENT_MEMORY", str(tmp_path / "feedback.json"))
     monkeypatch.delenv("DQ_AGENT_MODEL", raising=False)
     at = AppTest.from_file(APP, default_timeout=60).run()
     assert not at.exception
@@ -72,6 +74,12 @@ def test_fix_effect_describes_what_really_happens():
     assert "plain number in 1 row" in fix_effect(df, number)
     assert fix_effect(df, blank).startswith("Remove 1 row")  # not "fill in", whatever the advice says
     assert affected_rows(df, blank).index.tolist() == [7]  # row 5 is line 7 in Excel
+
+
+def test_flagged_columns_are_shown_first():
+    df = pd.DataFrame({"id": ["1"], "start": ["b"], "end": ["a"]})
+    assert list(affected_rows(df, {"column": "start -> end", "rows": [0]})) == ["start", "end", "id"]
+    assert list(affected_rows(df, {"column": None, "rows": [0]})) == ["id", "start", "end"]
 
 
 def test_decisions_file_records_yes_and_no():
@@ -188,3 +196,96 @@ def test_uploading_an_empty_file_explains_the_problem(app):
     app.selectbox[0].select("Upload my own CSV").run()
     app.file_uploader[0].set_value(("mine.csv", b"", "text/csv")).run()
     assert not app.exception and "The file is empty" in _page_text(app)
+
+
+# ---- realistic ranges and remembered feedback on the page ------------------
+
+PACKAGES = "Demo: mailroom package log"
+
+
+def _issue(at, category, column):
+    return next(i for i in at.session_state["audit"]["state"].issues
+                if (i["category"], i["column"]) == (category, column))
+
+
+def _mark_fine(at, issue, positions, note):
+    """Tick rows in the issue's table, write why, and save."""
+    run = at.session_state["audit"]["run"]
+    at.session_state[f"rows_{run}_{issue['issue_id']}"] = {"selection": {"rows": positions, "columns": [], "cells": []}}
+    at.run()
+    at.text_area(key=f"note_{run}_{issue['issue_id']}").set_value(note)
+    at.button(key=f"save_{run}_{issue['issue_id']}").click()
+    at.run()
+    assert not at.exception
+
+
+def test_realistic_weights_from_the_description_are_not_flagged(app):
+    """21.5 lb was flagged as an error although the description says 0.1-150."""
+    app.selectbox[0].select(PACKAGES).run()
+    _click(app, "Run audit")
+    issue = _issue(app, "out_of_range", "weight_lbs")
+    weights = app.session_state["audit"]["state"].df.loc[issue["rows"], "weight_lbs"].astype(float)
+    assert len(weights) == 20 and not weights.between(0.1, 150).any()
+    assert "statistical guess, because" not in _page_text(app)
+
+
+def test_rows_marked_fine_are_left_alone_and_remembered(app):
+    app.selectbox[0].select(PACKAGES).run()
+    _click(app, "Run audit")
+    issue = _issue(app, "out_of_range", "weight_lbs")
+    _mark_fine(app, issue, [0, 1], "scale was recalibrated")
+    assert "Remove 18 rows" in _page_text(app) and "Saved." in "".join(s.value for s in app.success)
+
+    _click(app, "Run audit")  # a later audit starts from the saved feedback
+    assert "Remove 18 rows" in _page_text(app) and "scale was recalibrated" in _page_text(app)
+    app.checkbox(key=f"approve_{app.session_state['audit']['run']}_{issue['issue_id']}").check().run()
+    assert _metrics(app)["Rows before"] == "3,035" and _metrics(app)["Rows after"] == "3,017"
+
+    app.button(key="forget_0").click().run()
+    _click(app, "Run audit")
+    assert "Remove 20 rows" in _page_text(app)
+
+
+def test_feedback_needs_a_reason(app):
+    _click(app, "Run audit")
+    _mark_fine(app, app.session_state["audit"]["state"].issues[0], [0], "  ")
+    assert "Write a reason first" in _page_text(app)
+    assert "remembered for this kind" not in _page_text(app)
+
+
+def test_agent_gets_the_feedback_and_the_ranges(app, monkeypatch):
+    _click(app, "Run audit")
+    _mark_fine(app, _issue(app, "missing", "horsepower"), [], "never published for these cars")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", SECRET)
+    seen = {}
+
+    def fake_agent(df, **kw):
+        seen.update(kw)
+        return run_baseline(df)
+
+    monkeypatch.setattr(dq_agent.agent, "run_agent", fake_agent)
+    app.radio[0].set_value("AI agent").run()
+    assert "feedback remembered" in _page_text(app)  # the person is told it will be sent
+    next(c for c in app.checkbox if "accept the cost" in c.label).check().run()
+    _click(app, "Run audit")
+    assert "never published for these cars" in seen["reviewer_notes"]
+    assert "weight: lowest 1500.0, highest 6000.0" in seen["dataset_description"]
+
+
+def test_damaged_feedback_file_is_reported_and_kept(app, tmp_path):
+    (tmp_path / "feedback.json").write_text("{not json", encoding="utf-8")
+    app.run()
+    assert not app.exception and "damaged" in _page_text(app)
+    assert (tmp_path / "feedback.json").read_text(encoding="utf-8") == "{not json"
+
+
+@pytest.mark.parametrize("description, columns, expected", [
+    (mpg_data.DESCRIPTION, ["mpg", "cylinders", "weight", "horsepower", "model_year"],
+     {"mpg": (5, 60), "weight": (1500, 6000), "horsepower": (40, 300), "model_year": (70, 82)}),
+    (dataset.DESCRIPTION, ["weight_lbs"], {"weight_lbs": (0.1, 150)}),
+    ("temp goes from -5 to 40; speed is fast", ["temp", "speed"], {"temp": (-5, 40)}),
+    ("weight was exported on 2026-04-30. age is 90-10", ["weight", "age"], {}),  # a date; backwards
+    ("", ["weight"], {}),
+])
+def test_ranges_are_read_from_the_description(description, columns, expected):
+    assert suggest_limits(description, columns) == expected

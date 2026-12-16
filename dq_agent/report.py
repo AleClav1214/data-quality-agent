@@ -89,13 +89,16 @@ li { overflow-wrap: anywhere; }
 """
 
 
-def build_html(state: AuditState, title: str, mode: str, approved: set[str] | None = None) -> str:
+def build_html(state: AuditState, title: str, mode: str, approved: set[str] | None = None,
+               kept: dict[str, int] | None = None, notes: dict[str, str] | None = None) -> str:
     """The report as one web page that opens in any browser and prints cleanly.
-    With `approved`, it also records the reviewer's decision on each issue.
+    With `approved`, it also records the reviewer's decision on each issue;
+    `kept` is how many rows they marked fine and `notes` is why, by issue ID.
     All text is escaped: it comes from the audited file or the model."""
     issues = sorted(state.issues, key=lambda i: (SEVERITY_ORDER[i["severity"]], -len(i["rows"])))
     n_rows = len({r for i in issues for r in i["rows"]})
     reviewed = approved is not None
+    kept, notes = kept or {}, notes or {}
 
     def decision(i: dict) -> str:
         return "Approved" if i["issue_id"] in approved else "Not approved"
@@ -120,6 +123,10 @@ def build_html(state: AuditState, title: str, mode: str, approved: set[str] | No
                   ("Spreadsheet rows", shown + more)]
         if reviewed:
             fields.append(("Decision", decision(i)))
+            if kept.get(i["issue_id"]):
+                fields.append(("Rows marked fine", f"{kept[i['issue_id']]:,} (left as they are)"))
+            if notes.get(i["issue_id"]):
+                fields.append(("Reviewer's note", notes[i["issue_id"]]))
         details.append(f"<section class='issue'><h3>{escape(i['issue_id'])}: {escape(i['description'])}</h3>"
                        f"<div class='note'>{escape(i['severity'].capitalize())} severity</div><dl>"
                        + "".join(f"<dt>{k}</dt><dd>{escape(str(v))}</dd>" for k, v in fields) + "</dl></section>")
@@ -147,17 +154,22 @@ def build_html(state: AuditState, title: str, mode: str, approved: set[str] | No
             + "</body></html>\n")
 
 
-def issues_csv(issues: list[dict], approved: set[str] | None = None) -> str:
+def issues_csv(issues: list[dict], approved: set[str] | None = None,
+               kept: dict[str, int] | None = None, notes: dict[str, str] | None = None) -> str:
     """One row per issue. `approved` stays empty until a person has reviewed
-    the issues; after that it records yes or no for each one."""
+    the issues; after that it records yes or no for each one, how many rows
+    they marked fine (`kept`) and why (`notes`)."""
+    reviewed = approved is not None
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\r\n")
     w.writerow(["issue_id", "severity", "category", "column", "description",
-                "rows_affected", "why_it_matters", "suggested_fix", "approved"])
+                "rows_affected", "why_it_matters", "suggested_fix", "approved"]
+               + (["rows_marked_fine", "reviewer_note"] if reviewed else []))
     for i in issues:
         decision = "" if approved is None else "yes" if i["issue_id"] in approved else "no"
         w.writerow([i["issue_id"], i["severity"], i["category"], i["column"], i["description"],
-                    len(i["rows"]), i["why_it_matters"], i["suggested_fix"], decision])
+                    len(i["rows"]), i["why_it_matters"], i["suggested_fix"], decision]
+                   + ([(kept or {}).get(i["issue_id"], 0), (notes or {}).get(i["issue_id"], "")] if reviewed else []))
     return buf.getvalue()
 
 

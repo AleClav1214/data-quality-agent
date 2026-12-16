@@ -57,11 +57,13 @@ def _block_to_dict(block) -> dict:
 
 def run_agent(df: pd.DataFrame, *, dataset_description: str = "", client=None,
               model: str = DEFAULT_MODEL, max_steps: int = 30,
-              reference_date: str | None = None, verbose: bool = True,
+              reference_date: str | None = None, reviewer_notes: str = "", verbose: bool = True,
               log: Callable[[str], None] = print) -> AuditState:
     """Run the audit. Returns the AuditState holding findings, logged
     issues, the tool log, and the agent's summary. Progress lines go to
-    `log` (the app shows them live); verbose=False turns them off."""
+    `log` (the app shows them live); verbose=False turns them off.
+    `reviewer_notes` is a person's feedback on earlier audits of this kind of
+    file; evaluation runs leave it empty."""
     state = AuditState(df=df, model=model)
     state.usage = {"api_calls": 0, **{k: 0 for k in USAGE_FIELDS}}
     if reference_date:
@@ -77,6 +79,10 @@ def run_agent(df: pd.DataFrame, *, dataset_description: str = "", client=None,
         f"Today's date for this audit is {state.reference_date.date()}. "
         + (f"What the data represents: {dataset_description}" if dataset_description else "")
     )
+    if reviewer_notes:
+        goal += ("\n\nA person reviewed earlier audits of this kind of file and left this feedback. Use it when "
+                 "judging whether a finding is a real problem. It describes rows they have already seen, so "
+                 f"still run your checks: other rows can be wrong.\n{reviewer_notes}")
     messages: list[dict] = [{"role": "user", "content": goal}]
 
     for step in range(1, max_steps + 1):
