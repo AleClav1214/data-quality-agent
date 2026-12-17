@@ -172,7 +172,8 @@ st.caption(f"{len(df):,} rows, {len(df.columns)} columns")
 st.dataframe(df.head(5), hide_index=True)
 description = st.text_area(
     "What does this data represent?", default_description, key=f"description_{name}", height=140, max_chars=4000,
-    help="Only the AI agent uses this. Say what one row is, which IDs are unique, and what values are realistic.")
+    help="The script uses only the realistic ranges given here. The AI agent uses all of it. "
+         "Say what one row is, which IDs are unique, and what values are realistic.")
 audit_date = st.date_input("Today's date for the audit",
                            date.fromisoformat(default_date) if default_date else "today",
                            key=f"date_{name}", help="Dates after this day are flagged as being in the future.")
